@@ -57,6 +57,8 @@ pub fn sidebar(app: &mut App, ui: &mut Ui, r: Rect) {
     ui.painter().line_segment([pos2(r.left() + 18.0, y), pos2(r.right() - 18.0, y)], egui::Stroke::new(1.0f32, white(0.09)));
     y += 10.0;
     let foot = Rect::from_min_size(pos2(r.left() + 8.0, r.bottom() - 48.0), vec2(r.width() - 16.0, 38.0));
+    let ready = matches!(app.updates.state, crate::update::State::Ready(_));
+    let foot = if ready { foot.translate(vec2(0.0, -40.0)) } else { foot };
     let tabs = ui.id().with("album tab");
     let mut albums = ui.data(|d| d.get_temp::<bool>(tabs)).unwrap_or(false);
     if wide {
@@ -79,6 +81,9 @@ pub fn sidebar(app: &mut App, ui: &mut Ui, r: Rect) {
     ui.painter().line_segment([foot.left_top() + vec2(10.0, -4.0), foot.right_top() - vec2(10.0, 4.0)], egui::Stroke::new(1.0f32, white(0.10)));
     if nav(ui, foot, icons::GEAR, t("Settings", "Beállítások"), app.page == Page::Settings, wide, accent) {
         app.go(Page::Settings);
+    }
+    if ready && nav(ui, foot.translate(vec2(0.0, 40.0)), icons::REPEAT, t("Restart to update", "Újraindítás a frissítéshez"), true, wide, accent) {
+        app.restart();
     }
 }
 

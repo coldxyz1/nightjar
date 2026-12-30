@@ -4,7 +4,13 @@ A light music player for Windows, written in Rust. Your own files, Spotify Premi
 
 It draws everything itself instead of running a web browser inside. With its window open it takes about 35 MB of memory, and the whole program is one 10 MB file.
 
-> The first version is almost ready. There's no download yet.
+## Download
+
+Get **Nightjar.exe** from the [releases page](https://github.com/coldxyz1/nightjar/releases) and open it. There's nothing to install. You need 64-bit Windows 10 or 11.
+
+The program isn't signed, so Windows may say it protected your PC. Click **More info**, then **Run anyway**.
+
+This is a beta: things can still change or break. If something does, [tell us](https://github.com/coldxyz1/nightjar/issues). Nightjar updates itself from this page. You can turn that off in Settings → About.
 
 ## What it plays
 
@@ -44,7 +50,7 @@ The media keys on your keyboard work too.
 
 ## Your data
 
-There are no accounts, ads or tracking. Settings and your listening history stay on your computer, and your Spotify sign-in is stored encrypted with Windows' own protection. To find lyrics, the song's title, artist, album and length go to [lrclib.net](https://lrclib.net).
+There are no accounts, ads or tracking. Settings and your listening history stay on your computer, and your Spotify sign-in is stored encrypted with Windows' own protection. To find lyrics, the song's title, artist, album and length go to [lrclib.net](https://lrclib.net). To find updates, it asks GitHub for the newest version every few hours.
 
 ## Build it
 

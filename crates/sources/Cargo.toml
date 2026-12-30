@@ -11,6 +11,7 @@ serde_json.workspace = true
 base64 = "0.23"
 getrandom = "0.4"
 lofty = "0.26"
+semver = "1"
 sha2 = "0.11"
 tungstenite = "0.30"
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }

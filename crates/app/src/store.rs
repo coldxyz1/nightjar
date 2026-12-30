@@ -25,6 +25,9 @@ pub struct Settings {
     pub liked: Vec<Track>,
     pub recent: Vec<Track>,
     pub country: Option<String>,
+    pub auto_update: bool,
+    /// The version that ran last.
+    pub version: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +69,8 @@ impl Default for Settings {
             liked: Vec::new(),
             recent: Vec::new(),
             country: None,
+            auto_update: true,
+            version: String::new(),
         }
     }
 }
@@ -107,8 +112,7 @@ impl Dirs {
         self.data.join("soloist")
     }
     pub fn soloist_exe(&self) -> Option<PathBuf> {
-        let p = self.soloist().join(if cfg!(windows) { "soloist.exe" } else { "soloist" });
-        p.is_file().then_some(p)
+        nj_sources::soloist::installed(&self.soloist())
     }
     /// Left behind after a key was saved. The key itself is Soloist's to keep.
     pub fn soloist_key_mark(&self) -> PathBuf {

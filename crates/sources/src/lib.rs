@@ -12,6 +12,7 @@ pub mod radio;
 pub mod secret;
 pub mod soloist;
 pub mod spotify;
+pub mod update;
 #[cfg(test)]
 mod testing;
 

@@ -77,6 +77,11 @@ pub fn install(dir: &Path, progress: &dyn Fn(u64, Option<u64>)) -> Result<PathBu
     install::install(dir, progress)
 }
 
+/// The program that `install` put into `dir`, if there is one.
+pub fn installed(dir: &Path) -> Option<PathBuf> {
+    install::installed(dir)
+}
+
 /// Hands the API key to Soloist, which keeps it in `data_dir`.
 pub fn save_key(exe: &Path, data_dir: &Path, key: &str) -> Result<()> {
     let key = key.trim();

@@ -57,6 +57,39 @@ pub fn install_from(
     Ok(current.join(inside))
 }
 
+/// Where the program is after `install`.
+pub fn installed(dir: &Path) -> Option<PathBuf> {
+    find(
+        &dir.join("program"),
+        if cfg!(windows) {
+            "soloist.exe"
+        } else {
+            "soloist"
+        },
+        4,
+    )
+}
+
+/// The one closest to the top, as in `unpack`.
+fn find(dir: &Path, program: &str, depth: usize) -> Option<PathBuf> {
+    let mut folders = Vec::new();
+    for entry in fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            folders.push(path);
+        } else if entry
+            .file_name()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(program)
+        {
+            return Some(path);
+        }
+    }
+    folders.sort();
+    let deeper = depth.checked_sub(1)?;
+    folders.iter().find_map(|f| find(f, program, deeper))
+}
+
 /// Deletes everything that's left in it at the end, also after an error.
 struct WorkDir(PathBuf);
 
@@ -228,6 +261,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fs::read(&exe).unwrap(), data);
+        assert_eq!(
+            find(&dir.path().join("program"), "soloist.exe", 4),
+            Some(exe)
+        );
         assert_eq!(steps.borrow().first(), Some(&(0, Some(size))));
         assert_eq!(steps.borrow().last(), Some(&(size, Some(size))));
 
@@ -277,6 +314,7 @@ mod tests {
         assert!(fs::metadata(&exe).unwrap().len() > 100_000);
         #[cfg(windows)]
         {
+            assert_eq!(installed(dir.path()), Some(exe.clone()));
             let answer = std::process::Command::new(&exe)
                 .arg("--version")
                 .output()

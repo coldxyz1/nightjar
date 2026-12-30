@@ -10,6 +10,7 @@ use crate::player::{Notice, Player};
 use crate::shell::Ask;
 use crate::store::{Dirs, Repeat, Settings};
 use crate::theme::Fonts;
+use crate::update::{State, Updates};
 use nj_core::*;
 use nj_sources as src;
 use std::path::PathBuf;
@@ -85,6 +86,9 @@ pub enum Msg {
     SoloistBytes(u64, Option<u64>),
     SoloistReady(src::Result<PathBuf>),
     KeySaved(src::Result<()>),
+    Release(src::Result<Option<src::update::Release>>),
+    UpdateBytes(u64),
+    Updated(src::Result<String>),
 }
 
 #[derive(Default)]
@@ -173,6 +177,7 @@ pub struct App {
     /// Sleep once this song is over.
     pub sleep_after: Option<String>,
     pub toasts: Vec<Toast>,
+    pub updates: Updates,
     asks: Vec<Ask>,
     save_at: Option<Instant>,
     pub demo: bool,
@@ -247,6 +252,7 @@ impl App {
             sleep_at: None,
             sleep_after: None,
             toasts: Vec::new(),
+            updates: Updates::default(),
             asks: Vec::new(),
             save_at: None,
             demo,
@@ -267,7 +273,9 @@ impl App {
         self.spotify.has_player = self.dirs.soloist_exe().is_some();
         self.spotify.has_key = self.dirs.soloist_key_mark().is_file();
         self.files = src::library::load_cached(&self.dirs.songs());
-        let first = self.settings.folders.is_empty() && !self.dirs.settings().is_file();
+        let fresh = !self.dirs.settings().is_file();
+        self.greet_version(fresh);
+        let first = self.settings.folders.is_empty() && fresh;
         if first
             && let Some(music) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|h| PathBuf::from(h).join("Music"))
             && music.is_dir()
@@ -314,12 +322,16 @@ impl App {
     }
 
     /// Runs something that waits on a worker, and brings the answer back.
-    fn work(&self, job: impl FnOnce() -> Msg + Send + 'static) {
+    pub fn work(&self, job: impl FnOnce() -> Msg + Send + 'static) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         self.jobs.run(move || {
             let _ = tx.send(job());
             ctx.request_repaint();
         });
+    }
+
+    pub fn sender(&self) -> mpsc::Sender<Msg> {
+        self.tx.clone()
     }
 
     pub fn save(&mut self) {
@@ -729,6 +741,13 @@ impl App {
                     self.say(e.0, true);
                 }
             }
+            Msg::Release(r) => self.take_release(r),
+            Msg::UpdateBytes(n) => {
+                if let State::Getting(_, done) = &mut self.updates.state {
+                    *done = n;
+                }
+            }
+            Msg::Updated(r) => self.updated(r),
             Msg::KeySaved(r) => match r {
                 Ok(()) => {
                     self.spotify.has_key = true;
@@ -832,6 +851,7 @@ impl App {
             }
         }
         self.add_up();
+        self.update_when_due();
         if let Some(d) = self.player.next_check() {
             ctx.request_repaint_after(d);
         }

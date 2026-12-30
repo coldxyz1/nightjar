@@ -21,6 +21,7 @@ mod shot;
 mod store;
 mod theme;
 mod ui;
+mod update;
 
 use app::App;
 use egui::vec2;
@@ -57,6 +58,7 @@ impl shell::App for App {
 }
 
 fn main() {
+    update::remember_program();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |a: &str| args.iter().any(|x| x == a);
     if has("--version") {
@@ -67,9 +69,13 @@ fn main() {
         let get = |n: usize, d: &str| args.get(i + n).cloned().unwrap_or(d.into());
         return shot::take(&get(1, "home"), &get(2, "shot.png"), &get(3, "1400x900x1"));
     }
+    if has("--update") {
+        return update::now();
+    }
     let demo = has("--demo");
     if let Err(e) = shell::run(vec2(1320.0, 840.0), has("--stats"), |ctx, _| App::new(ctx, demo)) {
         eprintln!("Nightjar couldn't start: {e}");
         std::process::exit(1);
     }
+    update::restart_if_asked();
 }

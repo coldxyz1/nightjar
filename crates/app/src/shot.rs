@@ -22,7 +22,7 @@ pub fn take(page: &str, file: &str, size: &str) {
         "queue" => app.go(Page::Queue),
         "settings" => {
             app.go(Page::Settings);
-            ctx.data_mut(|d| d.insert_temp(egui::Id::new("settings page"), more.parse::<usize>().unwrap_or(0)));
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("settings tab"), more.parse::<usize>().unwrap_or(0)));
         }
         "look" => {
             app.settings.player = more.parse().unwrap_or(0);
@@ -38,6 +38,11 @@ pub fn take(page: &str, file: &str, size: &str) {
         "stage" => {
             app.settings.scene = more.parse().unwrap_or(0);
             app.stage = true;
+        }
+        "updated" => {
+            app.go(Page::Settings);
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("settings tab"), 5usize));
+            app.updates.state = crate::update::State::Ready("1.0.1".into());
         }
         "year" => app.go(Page::Year(2026)),
         "mini" => app.mini = true,

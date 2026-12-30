@@ -35,6 +35,9 @@ jobs:
         continue-on-error: true
         run: cargo +stable test -p nj-sources --locked -- --ignored live --nocapture
       - run: cargo +stable build --release --locked -p nightjar
+        env:
+          # Only these programs replace themselves with newer releases.
+          NIGHTJAR_RELEASE: "1"
       - name: Memory with the window open
         shell: pwsh
         run: |
@@ -49,12 +52,13 @@ jobs:
         run: |
           New-Item -ItemType Directory dist | Out-Null
           $v = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
-          $exe = "nightjar-$v-windows-x64.exe"
-          Copy-Item target\release\nightjar.exe "dist\$exe"
+          if ($env:GITHUB_EVENT_NAME -eq 'release' -and $env:GITHUB_REF_NAME -ne "v$v") { "The tag is $env:GITHUB_REF_NAME, but the version is $v"; exit 1 }
+          # The updater looks for this name.
+          Copy-Item target\release\nightjar.exe dist\Nightjar.exe
           Copy-Item THIRD-PARTY.txt dist
-          $hash = (Get-FileHash "dist\$exe").Hash.ToLower()
-          "$hash  $exe" | Set-Content dist\SHA256SUMS.txt
-          "{0:N1} MB" -f ((Get-Item "dist\$exe").Length/1MB)
+          $hash = (Get-FileHash dist\Nightjar.exe).Hash.ToLower()
+          "$hash  Nightjar.exe" | Set-Content dist\SHA256SUMS.txt
+          "Nightjar $v, {0:N1} MB" -f ((Get-Item dist\Nightjar.exe).Length/1MB)
       - uses: actions/upload-artifact@v4
         with:
           name: nightjar-windows-x64

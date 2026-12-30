@@ -71,7 +71,7 @@ pub fn random_hex(len: usize) -> io::Result<String> {
     Ok(hex(&random::<32>()?[..len.min(32)]))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

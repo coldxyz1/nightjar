@@ -77,7 +77,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, area: Rect) {
             2 => spotify(app, ui),
             3 => language(app, ui),
             4 => shortcuts(ui),
-            _ => about(ui),
+            _ => about(app, ui),
         }
     });
 }
@@ -140,7 +140,7 @@ fn shortcuts(ui: &mut Ui) {
 
 }
 
-fn about(ui: &mut Ui) {
+fn about(app: &mut App, ui: &mut Ui) {
     let tile = line(ui, 140.0);
     glass(ui, tile, 20, night(0.34));
     let pic = Rect::from_min_size(tile.min + vec2(24.0, 30.0), vec2(80.0, 80.0));
@@ -152,6 +152,50 @@ fn about(ui: &mut Ui) {
     text(ui, pos2(r.left() + 4.0, r.top() + 8.0), Align2::LEFT_CENTER, &t(format!("Version {}. Free and open source, MIT license.", env!("CARGO_PKG_VERSION")), format!("{} verzió. Ingyenes és nyílt forráskódú, MIT licenc.", env!("CARGO_PKG_VERSION"))), body(13.5), SOFT, r.width());
     if pill(ui, pos2(r.left() + 4.0, r.top() + 24.0), t("Source code", "Forráskód"), None, 34.0).clicked() {
         open("https://github.com/coldxyz1/nightjar");
+    }
+    ui.add_space(14.0);
+    updates(app, ui);
+}
+
+fn updates(app: &mut App, ui: &mut Ui) {
+    use crate::update::{State, supported};
+    let accent = app.mood.accent.c32();
+    let r = line(ui, 72.0);
+    glass(ui, r, 16, night(0.3));
+    let mb = |n: u64| n as f64 / 1e6;
+    let (says, button) = match &app.updates.state {
+        _ if !supported() => (t("You built this version yourself, so it doesn’t update itself.", "Ezt a verziót te fordítottad, ezért nem frissíti magát.").to_owned(), None),
+        State::Idle => (t("Nightjar looks for new versions every few hours.", "A Nightjar pár óránként keres új verziót.").to_owned(), Some(t("Check now", "Keresés most"))),
+        State::Looking => (t("Looking for a new version…", "Új verzió keresése…").to_owned(), None),
+        State::UpToDate => (t("This is the newest version.", "Ez a legújabb verzió.").to_owned(), Some(t("Check now", "Keresés most"))),
+        State::Found(v) => (t(format!("Version {} is out.", v.version), format!("Megjelent a {} verzió.", v.version)), Some(t("Update", "Frissítés"))),
+        State::Getting(v, n) => (t(format!("Getting version {}: {:.1} MB", v.version, mb(*n)), format!("A {} verzió letöltése: {:.1} MB", v.version, mb(*n))), None),
+        State::Ready(v) => (t(format!("Version {v} is ready."), format!("A {v} verzió készen áll.")), Some(t("Restart", "Újraindítás"))),
+        State::Failed(why) => (why.clone(), Some(t("Try again", "Újra"))),
+    };
+    text(ui, pos2(r.left() + 20.0, r.top() + 24.0), Align2::LEFT_CENTER, t("Updates", "Frissítések"), bold(14.5), TEXT, 200.0);
+    paragraph(ui, pos2(r.left() + 20.0, r.top() + 38.0), &says, body(13.0), SOFT, r.width() - 190.0);
+    if let Some(name) = button {
+        let w = text_width(ui, name, bold(13.0)) + 34.0 * 0.9;
+        if pill(ui, pos2(r.right() - 16.0 - w, r.top() + 19.0), name, Some(accent), 34.0).clicked() {
+            match app.updates.state {
+                State::Ready(_) => app.restart(),
+                State::Found(_) => app.get_update(),
+                _ => app.look_for_update(true),
+            }
+        }
+    }
+    if supported() {
+        let r = line(ui, 48.0);
+        let name = t("Update automatically", "Automatikus frissítés");
+        text(ui, pos2(r.left() + 20.0, r.center().y), Align2::LEFT_CENTER, name, body(14.0), TEXT, r.width() - 100.0);
+        if switch(ui, pos2(r.right() - 38.0, r.center().y), name, app.settings.auto_update, accent) {
+            app.settings.auto_update = !app.settings.auto_update;
+            app.save();
+            if app.settings.auto_update {
+                app.get_update_if_found();
+            }
+        }
     }
 }
 

@@ -22,6 +22,7 @@ pub enum Ask {
     Fullscreen(bool),
     /// Small, always on top.
     Mini(bool),
+    Quit,
 }
 
 pub trait App {
@@ -257,6 +258,7 @@ pub struct Shell<A> {
     live: Option<Live>,
     display: softbuffer::Context<OwnedDisplayHandle>,
     title: String,
+    quit: bool,
     size: Vec2,
     stats: Option<Stats>,
 }
@@ -285,6 +287,7 @@ pub fn run<A: App>(size: Vec2, stats: bool, make: impl FnOnce(&Context, EventLoo
         live: None,
         display,
         title: "Nightjar".into(),
+        quit: false,
         size,
         stats: stats.then(Stats::default),
     };
@@ -368,6 +371,7 @@ impl<A: App> Shell<A> {
                 }
                 Ask::Title(_) => {}
                 Ask::Fullscreen(on) => live.window.set_fullscreen(on.then_some(Fullscreen::Borderless(None))),
+                Ask::Quit => self.quit = true,
                 Ask::Mini(true) => {
                     let pos = live.window.outer_position().unwrap_or_default();
                     live.normal_size = Some((live.window.inner_size(), pos, live.window.is_maximized()));
@@ -490,6 +494,9 @@ impl<A: App> ApplicationHandler<Wake> for Shell<A> {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        if self.quit {
+            return events.exit();
+        }
         let Some(l) = &mut self.live else { return };
         let due = l.next.map(|at| if l.hidden { at } else { at.max(l.pace.earliest()) });
         match due {
