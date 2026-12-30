@@ -42,7 +42,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, r: Rect) {
     halo(ui, pic.translate(vec2(side * 0.32, 0.0)), 70.0, 84, IRIS.gamma_multiply(0.24));
     let field = Rect::from_min_max(pos2(r.left() + r.width() * 0.32, r.top() + 16.0), r.max - vec2(3.0, 16.0));
     stars(ui, field.shrink(8.0), 64, 1.0);
-    let progress = (now.duration_ms > 0).then(|| now.position_ms as f32 / now.duration_ms as f32);
+    let progress = (now.duration_ms > 0).then_some(now.position_ms as f32 / now.duration_ms as f32);
     // Keep the entire wing span in the open space before the sleeve.
     let finish = (pic.left() - 26.0 - field.left()) / field.width();
     let start = (finish - 0.13).min(0.29);
