@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -26,7 +30,6 @@ jobs:
             target
           key: ${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
       - run: cargo +stable test --workspace --locked
-      - run: cargo +stable clippy --workspace --locked --all-targets -- -D warnings
       - name: Real services
         # Other people's servers. Their trouble shouldn't stop a build.
         continue-on-error: true
@@ -55,6 +58,7 @@ jobs:
         with:
           name: nightjar-windows-x64
           path: dist/*
+      - run: cargo +stable clippy --workspace --locked --all-targets -- -D warnings
       - name: Add the download to the release
         if: github.event_name == 'release'
         shell: pwsh
