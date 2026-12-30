@@ -12,7 +12,6 @@ use crate::store::{Dirs, Repeat, Settings};
 use crate::theme::Fonts;
 use nj_core::*;
 use nj_sources as src;
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -561,30 +560,6 @@ impl App {
         let mut l: Vec<Track> = self.files.iter().filter(|t| local_album_id(t) == c.id).cloned().collect();
         l.sort_by_key(|t| t.track_no);
         l
-    }
-
-    pub fn local_albums(&self) -> Vec<Collection> {
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for t in &self.files {
-            if t.album.is_empty() {
-                continue;
-            }
-            let id = local_album_id(t);
-            if seen.insert(id.clone()) {
-                out.push(Collection {
-                    id,
-                    source: Source::Local,
-                    kind: CollectionKind::Album,
-                    title: t.album.clone(),
-                    subtitle: t.artist.clone(),
-                    art: t.art.clone(),
-                    count: None,
-                    listable: true,
-                });
-            }
-        }
-        out
     }
 
     fn load_collection(&mut self, c: &Collection) {

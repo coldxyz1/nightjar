@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/engine", "crates/sources", "crates/app"]
+members = ["crates/core", "crates/raster", "crates/engine", "crates/sources", "crates/app"]
 
 [workspace.package]
 version = "1.0.0"
@@ -11,6 +11,7 @@ license = "MIT"
 nj-core = { path = "crates/core" }
 nj-engine = { path = "crates/engine" }
 nj-sources = { path = "crates/sources" }
+nj-raster = { path = "crates/raster" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

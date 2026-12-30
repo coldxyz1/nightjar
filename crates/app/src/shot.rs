@@ -1,11 +1,15 @@
 //! `--shot <page> <file.png> <width>x<height>x<scale>`: draws a page of the demo into a picture,
-//! without a window.
+//! without a window. `--shot icon <file.png>` draws the app's mark.
 
 use crate::app::{App, Page, Popup};
 use crate::shell::Painter;
 use egui::{Rect, vec2};
 
 pub fn take(page: &str, file: &str, size: &str) {
+    if page == "icon" {
+        image::save_buffer(file, &crate::logo::draw(256), 256, 256, image::ExtendedColorType::Rgba8).expect("the icon is saved");
+        return;
+    }
     let mut n = size.split('x').map(|p| p.parse::<f32>().unwrap_or(1.0));
     let (w, h, scale) = (n.next().unwrap_or(1400.0), n.next().unwrap_or(900.0), n.next().unwrap_or(1.0));
     let ctx = egui::Context::default();
@@ -16,7 +20,15 @@ pub fn take(page: &str, file: &str, size: &str) {
         "files" => app.go(Page::Files),
         "lyrics" => app.go(Page::Lyrics),
         "queue" => app.go(Page::Queue),
-        "settings" => app.go(Page::Settings),
+        "settings" => {
+            app.go(Page::Settings);
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("settings page"), more.parse::<usize>().unwrap_or(0)));
+        }
+        "look" => {
+            app.settings.player = more.parse().unwrap_or(0);
+            app.go(Page::Lyrics);
+        }
+        "theme" => app.settings.theme.hue = more.parse().ok(),
         "open" => app.go(Page::Open(crate::demo::playlists().remove(more.parse().unwrap_or(0)))),
         "search" => {
             app.search.text = more.into();

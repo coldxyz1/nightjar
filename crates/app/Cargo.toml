@@ -12,7 +12,7 @@ serde.workspace = true
 serde_json.workspace = true
 egui = { version = "0.34", default-features = false }
 egui-winit = { version = "0.34", default-features = false, features = ["clipboard"] }
-egui_software_backend = { version = "0.0.3", default-features = false, features = ["std"] }
+nj-raster.workspace = true
 winit = "0.30"
 softbuffer = "0.4"
 bytemuck = "1"

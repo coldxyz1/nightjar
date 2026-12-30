@@ -1,0 +1,10 @@
+[package]
+name = "nj-raster"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+egui = { version = "0.34", default-features = false }
+strength_reduce = "0.2.4"
+constify = "0.0.1"

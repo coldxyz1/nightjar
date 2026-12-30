@@ -69,11 +69,13 @@ impl Backdrop {
         }
     }
 
-    /// Fills part of the window. Bands in a dark gradient show, so the rounding is dithered.
-    pub fn fill(&self, pixels: &mut [u32], size: [usize; 2], area: &Rect) {
+    /// Fills the part of `area` that's in these rows of the window, the first of which is row
+    /// `first`. Bands in a dark gradient show, so the rounding is dithered.
+    pub fn fill(&self, rows: &mut [u32], first: usize, size: [usize; 2], area: &Rect) {
         const BAYER: [[i32; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
         let (x0, x1) = (area.min.x.max(0.0) as usize, (area.max.x as usize).min(size[0]));
-        let (y0, y1) = (area.min.y.max(0.0) as usize, (area.max.y as usize).min(size[1]));
+        let end = first + rows.len() / size[0].max(1);
+        let (y0, y1) = ((area.min.y.max(0.0) as usize).max(first), (area.max.y as usize).min(size[1]).min(end));
         if x0 >= x1 || y0 >= y1 {
             return;
         }
@@ -90,7 +92,7 @@ impl Backdrop {
                 }
             }
             let dither = &BAYER[y & 3];
-            let line = &mut pixels[y * size[0]..][x0..x1];
+            let line = &mut rows[(y - first) * size[0]..][x0..x1];
             let mut done = 0;
             // One grid cell at a time: inside it each channel is a straight line.
             while done < line.len() {

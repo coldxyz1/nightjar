@@ -91,7 +91,7 @@ impl Mood {
         const N: usize = 18;
         let mut bins = [[0.0f32; 4]; N];
         let mut grey = 0.0;
-        for p in rgba.chunks_exact(4) {
+        for p in rgba.as_chunks::<4>().0 {
             let [l, c, h] = Rgb(p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0).lch();
             let seen = (1.0 - (l - 0.6).abs() * 1.3).max(0.05);
             if c < 0.025 {

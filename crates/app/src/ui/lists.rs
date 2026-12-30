@@ -61,6 +61,7 @@ pub fn table(
     play
 }
 
+#[allow(clippy::too_many_arguments)]
 fn row(app: &mut App, ui: &mut Ui, r: Rect, track: &Track, i: usize, numbers: bool, covers: bool, heart: &mut Option<Track>) -> bool {
     app.fonts.cover(&ui.ctx().clone(), &format!("{}{}{}", track.title, track.artist, track.album));
     let accent = app.mood.accent.c32();

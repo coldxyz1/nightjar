@@ -19,6 +19,7 @@ pub struct Settings {
     /// The full-screen scene, and the look of the now-playing page.
     pub scene: usize,
     pub player: usize,
+    pub lyric_style: usize,
     pub theme: Theme,
     pub sidebar: bool,
     pub liked: Vec<Track>,
@@ -59,6 +60,7 @@ impl Default for Settings {
             client_id: String::new(),
             scene: 0,
             player: 0,
+            lyric_style: 0,
             theme: Theme::default(),
             sidebar: true,
             liked: Vec::new(),

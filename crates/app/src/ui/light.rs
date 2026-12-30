@@ -22,7 +22,7 @@ pub fn wash(ui: &Ui, r: Rect, radius: f32, left: Color32, right: Color32) {
         m.colored_vertex(pos2(x, r.top() + dy), c);
         m.colored_vertex(pos2(x, r.bottom() - dy), c);
         if i > 0 {
-            let k = i as u32 * 2;
+            let k = i * 2;
             m.add_triangle(k - 2, k - 1, k);
             m.add_triangle(k, k - 1, k + 1);
         }

@@ -771,17 +771,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "egui_software_backend"
-version = "0.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8ca3a47168e93a5cca79b7cb830817acaf07ebc1f8756aa368a6b2d6250f6ae"
-dependencies = [
- "constify",
- "egui",
- "strength_reduce",
-]
-
-[[package]]
 name = "emath"
 version = "0.34.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1393,11 +1382,11 @@ dependencies = [
  "bytemuck",
  "egui",
  "egui-winit",
- "egui_software_backend",
  "image",
  "memmap2",
  "nj-core",
  "nj-engine",
+ "nj-raster",
  "nj-sources",
  "serde",
  "serde_json",
@@ -1438,6 +1427,15 @@ dependencies = [
  "symphonia",
  "symphonia-opus",
  "ureq",
+]
+
+[[package]]
+name = "nj-raster"
+version = "1.0.0"
+dependencies = [
+ "constify",
+ "egui",
+ "strength_reduce",
 ]
 
 [[package]]

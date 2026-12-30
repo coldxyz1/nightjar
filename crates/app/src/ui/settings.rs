@@ -351,10 +351,10 @@ fn spotify(app: &mut App, ui: &mut Ui) {
     step(ui, r, 4, paired, [t("Pairing", "Párosítás"), says], accent, 110.0);
     match phase {
         Some(Phase::NeedsPairing | Phase::Starting) => spinner(ui, pos2(r.right() - 34.0, r.top() + 30.0), 10.0, accent),
-        None if has && key && !app.demo => {
-            if pill(ui, pos2(r.right() - 110.0, r.top() + 14.0), t("Start", "Indítás"), Some(accent), 32.0).clicked() {
-                app.player.start_soloist();
-            }
+        None if has && key && !app.demo
+            && pill(ui, pos2(r.right() - 110.0, r.top() + 14.0), t("Start", "Indítás"), Some(accent), 32.0).clicked() =>
+        {
+            app.player.start_soloist();
         }
         _ => {}
     }

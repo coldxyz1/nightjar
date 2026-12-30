@@ -124,6 +124,8 @@ impl History {
         self.changed = !write(path, &self.months);
     }
 
+    /// For the yearly page's arrows.
+    #[allow(dead_code)]
     pub fn years(&self) -> Vec<u16> {
         let mut l: Vec<u16> = self.months.keys().filter_map(|k| k.get(..4)?.parse().ok()).collect();
         l.dedup();
