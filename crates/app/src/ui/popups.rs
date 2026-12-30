@@ -94,7 +94,7 @@ pub(super) fn equalizer(app: &mut App, ui: &mut Ui, r: Rect) {
             let bar = Rect::from_min_size(pos2(x, plot.bottom() - h), vec2(stride * 0.64, h));
             ui.painter().rect_filled(bar, 3, accent.gamma_multiply(0.14));
         }
-        ui.ctx().request_repaint_after(Duration::from_millis(50));
+        ui.ctx().request_repaint();
     }
     let live = app.settings.eq_on;
     let color = if live { accent } else { FAINT };

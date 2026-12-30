@@ -1,6 +1,6 @@
 //! Light on glass. Static, vertex-coloured geometry keeps the software renderer's
 //! dirty region small when only the bird or a lyric moves.
-use super::widgets::{halo, shadow};
+use super::widgets::halo;
 use crate::app::App;
 use crate::theme::*;
 use egui::{Align2, Color32, Pos2, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2};
@@ -112,6 +112,9 @@ pub fn flight(ui: &Ui, r: Rect, tint: Color32, bird_position: Option<f32>) {
         glint(ui, point(u, z, 0.0), size, white(0.82));
     }
     if let Some(u) = bird_position {
+        // Steps of half a pixel: the whole wave behind it is redrawn with each.
+        let steps = r.width() * 2.0;
+        let u = (u * steps).round() / steps;
         let p = point(u, 0.0, 0.0) - vec2(0.0, 6.0);
         halo(ui, Rect::from_center_size(p, Vec2::splat(18.0)), 9.0, 22, tint.gamma_multiply(0.62));
         bird(ui, p, (r.height() * 0.14).clamp(18.0, 40.0), TEXT);
@@ -134,12 +137,36 @@ fn label(ui: &Ui, id: egui::TextureId, c: Pos2, radius: f32, angle: f32) {
     ui.painter().add(Shape::mesh(m));
 }
 
+/// A round shape with a soft edge of any size. egui's own shadows only round corners up to 255.
+pub fn orb(ui: &Ui, c: Pos2, radius: f32, blur: f32, color: Color32) {
+    const STEPS: u32 = 12;
+    let around = ((radius * 0.5) as u32).clamp(48, 160);
+    let mut m = Mesh::default();
+    m.colored_vertex(c, color);
+    for ring in 0..=STEPS {
+        let k = ring as f32 / STEPS as f32;
+        let faded = color.gamma_multiply(1.0 - k * k * (3.0 - 2.0 * k));
+        let away = (radius + (k - 0.5) * blur).max(0.0);
+        for i in 0..around {
+            m.colored_vertex(c + Vec2::angled(TAU * i as f32 / around as f32) * away, faded);
+            let (a, b) = (1 + ring * around + i, 1 + ring * around + (i + 1) % around);
+            if ring == 0 {
+                m.add_triangle(0, a, b);
+            } else {
+                m.add_triangle(a - around, b - around, a);
+                m.add_triangle(a, b - around, b);
+            }
+        }
+    }
+    ui.painter().add(Shape::mesh(m));
+}
+
 /// Specular reflections stay in the room while the paper label turns.
 pub fn vinyl(app: &mut App, ui: &Ui, r: Rect, art: Option<&Art>, spin: bool) {
     let c = r.center();
     let rad = r.width() * 0.5;
     let tint = app.mood.accent.c32();
-    shadow(ui, r.shrink(2.0), rad.min(255.0) as u8, 36, Color32::from_black_alpha(170));
+    orb(ui, c + vec2(0.0, 9.0), rad - 2.0, 36.0, Color32::from_black_alpha(170));
     let mut m = Mesh::default();
     let dark = Color32::from_rgb(8, 7, 16);
     let shine = tint.lerp_to_gamma(TEXT, 0.4);
@@ -170,7 +197,7 @@ pub fn vinyl(app: &mut App, ui: &Ui, r: Rect, art: Option<&Art>, spin: bool) {
     if let Some(id) = art.and_then(|a| app.covers.get(ui.ctx(), a, rad * 0.7)) {
         label(ui, id, c, rad * 0.35, angle);
         if spin && now.playing {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(42));
+            ui.ctx().request_repaint();
         }
     } else {
         ui.painter().circle_filled(c, rad * 0.35, IRIS);
@@ -184,6 +211,9 @@ pub fn vinyl(app: &mut App, ui: &Ui, r: Rect, art: Option<&Art>, spin: bool) {
 pub fn arm(ui: &Ui, r: Rect, at: f32, playing: bool) {
     let d = r.width();
     let pivot = r.min + vec2(0.97, 0.08) * d;
+    // In steps too small to see, so that it isn't redrawn with every frame.
+    let steps = (d * 1.2).max(1.0);
+    let at = (at.clamp(0.0, 1.0) * steps).round() / steps;
     let shaft = Vec2::angled(PI * (if playing { 0.565 + 0.14 * at } else { 0.48 }));
     let tip = pivot + shaft * (d * 0.56);
     let p = ui.painter();

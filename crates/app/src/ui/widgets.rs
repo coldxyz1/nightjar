@@ -42,6 +42,9 @@ pub fn shadow(ui: &Ui, r: Rect, radius: u8, blur: u8, color: Color32) {
 
 /// Light around something, the same on every side.
 pub fn halo(ui: &Ui, r: Rect, radius: f32, blur: u8, color: Color32) {
+    if radius > 200.0 && radius * 2.0 > r.width() - 2.0 {
+        return super::light::orb(ui, r.center(), radius, blur as f32, color);
+    }
     ui.painter().add(egui::Shadow { offset: [0, 0], blur, spread: 0, color }.as_shape(r, CornerRadius::same(radius.min(255.0) as u8)));
 }
 
@@ -238,7 +241,7 @@ pub fn glide(ui: &Ui, id: Id, target: f32, seconds: f32) -> f32 {
         if (v - target).abs() > 400.0 { v = target; }
     }
     v += (target - v) * (1.0 - (-dt / seconds * 4.0).exp());
-    if (v - target).abs() < 0.3 { v = target } else { ui.ctx().request_repaint_after(std::time::Duration::from_millis(34)); }
+    if (v - target).abs() < 0.3 { v = target } else { ui.ctx().request_repaint(); }
     ui.data_mut(|d| d.insert_temp(id, (v, now)));
     v
 }

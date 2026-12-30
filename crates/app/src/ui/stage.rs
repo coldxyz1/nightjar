@@ -62,7 +62,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, all: Rect) {
         line,
         words,
         ms: now.position_ms,
-        at: (now.position_ms as f32 / now.duration_ms.max(1) as f32).clamp(0.0, 1.0),
+        at: super::room::progress(&now),
         playing: now.playing,
         tint: app.mood.accent.c32(),
     };
@@ -305,7 +305,7 @@ fn artwork(app: &mut App, ui: &mut Ui, s: &Scene) {
             let bar = Rect::from_center_size(pos2(x, pic.center().y), vec2(dx * 0.52, h));
             ui.painter().rect_filled(bar, 16, s.tint.gamma_multiply(0.32));
         }
-        if s.playing { ui.ctx().request_repaint_after(Duration::from_millis(50)); }
+        if s.playing { ui.ctx().request_repaint(); }
     } else {
         stars(ui, r.shrink(24.0), 122, 1.0);
     }

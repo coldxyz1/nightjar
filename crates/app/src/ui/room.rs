@@ -71,13 +71,18 @@ pub fn draw(app: &mut App, ui: &mut Ui, area: Rect) {
     lyrics(app, ui, col, &track, words);
 }
 
+/// How much of the song is over, from 0 to 1. A station has no end, so it stays at the start.
+pub fn progress(now: &crate::player::Now) -> f32 {
+    if now.duration_ms == 0 { 0.0 } else { (now.position_ms as f32 / now.duration_ms as f32).clamp(0.0, 1.0) }
+}
+
 fn turntable(app: &mut App, ui: &mut Ui, r: Rect, track: &Track) {
     let now = app.player.now();
     let side = (r.width() * 0.43).min(r.height() * 0.85);
     let disk = Rect::from_center_size(pos2(r.left() + r.width() * 0.28, r.center().y), Vec2::splat(side));
     halo(ui, disk, side * 0.5, 98, app.mood.left.alpha(0.50));
     light::vinyl(app, ui, disk, track.art.as_ref(), true);
-    light::arm(ui, disk, now.position_ms as f32 / now.duration_ms.max(1) as f32, now.playing);
+    light::arm(ui, disk, progress(&now), now.playing);
     let x = r.left() + r.width() * 0.57;
     let w = r.width() * 0.38;
     let y = r.center().y;
@@ -174,10 +179,10 @@ pub fn no_lyrics(app: &App) -> (&'static str, &'static str) {
     }
 }
 
-/// How often lyrics are redrawn while a word is being lit.
+/// Keeps the lyrics moving with every refresh of the screen while a word is being lit.
 pub fn follow(ui: &Ui, playing: bool) {
     if playing {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(34));
+        ui.ctx().request_repaint();
     }
 }
 

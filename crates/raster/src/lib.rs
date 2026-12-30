@@ -16,6 +16,7 @@ mod pool;
 mod raster;
 #[allow(dead_code, clippy::all)]
 mod render;
+mod turned;
 
 use color::{AvailableImpl, swizzle_rgba_bgra};
 use egui::ahash::HashMap;
@@ -57,6 +58,28 @@ impl<'a> BufferMutRef<'a> {
     }
 }
 
+/// A place in the shapes of a frame: before the first triangle that uses this corner or a later one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Cut {
+    pub job: usize,
+    pub vertex: usize,
+}
+
+impl Cut {
+    pub const START: Cut = Cut { job: 0, vertex: 0 };
+    pub const END: Cut = Cut { job: usize::MAX, vertex: 0 };
+
+    /// The same place in the list of corners of shape `job`.
+    fn within(self, job: usize, mesh: &Mesh) -> usize {
+        match self.job.cmp(&job) {
+            std::cmp::Ordering::Less => 0,
+            std::cmp::Ordering::Greater => mesh.indices.len(),
+            std::cmp::Ordering::Equal if self.vertex == 0 => 0,
+            std::cmp::Ordering::Equal => mesh.indices.iter().position(|i| *i as usize >= self.vertex).map_or(mesh.indices.len(), |i| i / 3 * 3),
+        }
+    }
+}
+
 /// Smaller areas than this are drawn faster than other threads can be woken up.
 const WORTH_SHARING: f32 = 24_000.0;
 
@@ -89,6 +112,7 @@ impl Raster {
                 continue;
             };
             let Some(t) = self.textures.get_mut(id) else { continue };
+            t.opaque = false;
             for (y, row) in image.pixels.chunks_exact(size[0].max(1)).enumerate() {
                 let at = left + (top + y) * t.width;
                 for (to, from) in t.data[at..at + size[0]].iter_mut().zip(row) {
@@ -105,17 +129,19 @@ impl Raster {
         }
     }
 
-    /// Draws the part of a frame inside `area` (in pixels) over what's there.
+    /// Draws the part of a frame inside `area` (in pixels) over what's there. Only the shapes in
+    /// `span` are drawn.
     ///
     /// `pixels` has `width` in a row, as 0xAARRGGBB in the byte order of a window. `ground` prepares
     /// each strip before anything is drawn on it: it gets the strip's pixels and its first row.
-    pub fn draw(&self, pixels: &mut [[u8; 4]], width: usize, area: Rect, jobs: &[ClippedPrimitive], ppp: f32, ground: &(dyn Fn(&mut [[u8; 4]], usize) + Sync)) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&self, pixels: &mut [[u8; 4]], width: usize, area: Rect, jobs: &[ClippedPrimitive], span: Range<Cut>, ppp: f32, ground: &(dyn Fn(&mut [[u8; 4]], usize) + Sync)) {
         let height = pixels.len() / width.max(1);
         let (first, last) = ((area.min.y.max(0.0) as usize).min(height), (area.max.y.ceil().max(0.0) as usize).min(height));
         if width == 0 || first >= last {
             return;
         }
-        let parts = within(jobs, area, ppp);
+        let parts = within(jobs, area, span, ppp);
         let threads = self.pool.len() + 1;
         let share = threads > 1 && area.area() > WORTH_SHARING;
         let rows = if share { (last - first).div_ceil(threads * 3).max(8) } else { last - first };
@@ -141,6 +167,10 @@ impl Raster {
             if clip.max.y <= 0.0 || clip.min.y >= bottom {
                 continue;
             }
+            if let Some(t) = self.textures.get(&mesh.texture_id).filter(|t| turned::fits(mesh, t)) {
+                turned::draw(&mut target, clip, mesh, up, t);
+                continue;
+            }
             // Fewer steps between pixels for very large shapes, so that the numbers stay in range.
             if *huge {
                 render::draw_egui_mesh::<2>(self.simd, &self.textures, &mut target, &clip, mesh, up, true, true);
@@ -155,12 +185,16 @@ type Strip<'a> = Mutex<Option<(&'a mut [[u8; 4]], usize)>>;
 
 /// The triangles that can touch an area, in pixels, facing the way the pixel code wants them, with
 /// their clip and whether they're very large.
-fn within(jobs: &[ClippedPrimitive], area: Rect, ppp: f32) -> Vec<(Rect, Mesh, bool)> {
+fn within(jobs: &[ClippedPrimitive], area: Rect, span: Range<Cut>, ppp: f32) -> Vec<(Rect, Mesh, bool)> {
     let mut out = Vec::new();
-    for job in jobs {
+    for (at, job) in jobs.iter().enumerate() {
         let clip = (job.clip_rect * ppp).intersect(area);
         let Primitive::Mesh(m) = &job.primitive else { continue };
         if !clip.is_positive() {
+            continue;
+        }
+        let indices = span.start.within(at, m)..span.end.within(at, m);
+        if indices.is_empty() {
             continue;
         }
         let side = |p: Pos2| (p.x < clip.min.x) as u8 | ((p.x > clip.max.x) as u8) << 1 | ((p.y < clip.min.y) as u8) << 2 | ((p.y > clip.max.y) as u8) << 3;
@@ -169,7 +203,7 @@ fn within(jobs: &[ClippedPrimitive], area: Rect, ppp: f32) -> Vec<(Rect, Mesh, b
         // Where each kept corner went, plus one.
         let mut place = vec![0u32; m.vertices.len()];
         let mut bounds = Rect::NOTHING;
-        for t in m.indices.as_chunks::<3>().0 {
+        for t in m.indices[indices].as_chunks::<3>().0 {
             let [a, b, c] = t.map(|i| i as usize);
             // All three corners beyond the same edge: no part of it can be inside.
             if sides[a] & sides[b] & sides[c] != 0 {
@@ -206,7 +240,7 @@ mod tests {
 
     fn picture(raster: &Raster, area: Rect, jobs: &[ClippedPrimitive]) -> Vec<[u8; 4]> {
         let mut p = vec![[9, 9, 9, 255]; 640 * 480];
-        raster.draw(&mut p, 640, area, jobs, 1.5, &|strip, _| strip.fill([20, 30, 40, 255]));
+        raster.draw(&mut p, 640, area, jobs, Cut::START..Cut::END, 1.5, &|strip, _| strip.fill([20, 30, 40, 255]));
         p
     }
 

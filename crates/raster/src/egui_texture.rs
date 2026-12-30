@@ -18,6 +18,8 @@ pub struct EguiTexture {
     pub height: usize,
     pub fsize: Vec2,
     pub options: TextureOptions,
+    /// Nothing of it is see-through. Added for `turned`.
+    pub opaque: bool,
 }
 
 impl EguiTexture {
@@ -31,8 +33,10 @@ impl EguiTexture {
             .map(|p| swizzle_rgba_bgra(p.to_array()))
             .collect::<Vec<_>>();
         let uv_zero_val = data[0];
+        let opaque = data.iter().all(|p| p[3] == 255);
         EguiTexture {
             data,
+            opaque,
             width_extent: size[0] as i32 - 1,
             height_extent: size[1] as i32 - 1,
             width: size[0],
