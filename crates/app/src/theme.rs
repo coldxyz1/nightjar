@@ -46,6 +46,7 @@ pub fn icon_fill(size: f32) -> FontId {
 pub struct Fonts {
     system: Vec<(String, &'static [u8], u32)>,
     tried: Vec<char>,
+    fresh: bool,
 }
 
 const SYSTEM: [(&str, u32); 12] = [
@@ -90,7 +91,17 @@ impl Fonts {
         d.families.insert(family("serif"), list("serif"));
         d.families.insert(family("icons"), vec!["icons".into()]);
         d.families.insert(family("fill"), vec!["fill".into()]);
+        // Fonts that are the same as before wouldn't be taken in again.
+        if self.fresh {
+            d.families.insert(family("fresh"), vec!["icons".into()]);
+        }
         ctx.set_fonts(d);
+    }
+
+    /// Lets go of the letters drawn so far. The large ones of the full-screen lyrics take megabytes.
+    pub fn forget_letters(&mut self, ctx: &egui::Context) {
+        self.fresh = !self.fresh;
+        self.install(ctx);
     }
 
     /// Looks for a system font when a text has letters that ours lack.

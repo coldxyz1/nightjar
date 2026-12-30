@@ -184,6 +184,9 @@ pub fn set_stage(app: &mut App, on: bool) {
     }
     app.stage = on;
     app.popup = None;
+    if !on {
+        app.fonts.forget_letters(&app.ctx);
+    }
     app.ask(Ask::Fullscreen(on));
 }
 
