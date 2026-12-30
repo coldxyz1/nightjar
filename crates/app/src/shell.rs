@@ -320,6 +320,8 @@ impl<A: App> Shell<A> {
                 })
                 .collect();
             let _ = pixels.present_with_damage(&rects);
+        } else {
+            drop(pixels);
         }
         live.pace.drew(started);
         if let Some(s) = &mut self.stats {

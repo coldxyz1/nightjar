@@ -370,7 +370,7 @@ mod tests {
         let dir = TempDir::new();
         let music = dir.path().join("music");
         let cache = dir.path().join("cache/library.json");
-        let song = |name: &str| music.join(name);
+        let song = |name: &str| name.split('/').fold(music.clone(), |path, part| path.join(part));
         for name in [
             "b/2.wav",
             "b/1.wav",
