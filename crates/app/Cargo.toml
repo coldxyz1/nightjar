@@ -10,3 +10,17 @@ nj-engine.workspace = true
 nj-sources.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+egui = { version = "0.34", default-features = false }
+egui-winit = { version = "0.34", default-features = false, features = ["clipboard"] }
+egui_software_backend = { version = "0.0.3", default-features = false, features = ["std"] }
+winit = "0.30"
+softbuffer = "0.4"
+bytemuck = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+memmap2 = "0.9"
+skrifa = "*"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+souvlaki = { version = "0.9", default-features = false }
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Input_KeyboardAndMouse"] }

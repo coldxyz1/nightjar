@@ -2,13 +2,18 @@
 //! (except where a doc comment says otherwise).
 
 pub mod audius;
+mod files;
+mod json;
 pub mod library;
 pub mod lyrics;
 pub mod net;
+mod pictures;
 pub mod radio;
 pub mod secret;
 pub mod soloist;
 pub mod spotify;
+#[cfg(test)]
+mod testing;
 
 /// A message that can be shown to the person as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,3 +26,7 @@ impl std::fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
+
+pub(crate) fn err<T>(message: impl Into<String>) -> Result<T> {
+    Err(Error(message.into()))
+}

@@ -1,3 +1,7 @@
 /target
 /target-*
 /dist
+/reference
+/shots
+/CODEX_BRIEF.md
+/codex-*.txt

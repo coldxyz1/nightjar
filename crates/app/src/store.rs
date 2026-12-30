@@ -1,0 +1,115 @@
+//! What's remembered between runs, in one small file.
+
+use nj_core::Track;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub folders: Vec<PathBuf>,
+    pub volume: f32,
+    pub eq_on: bool,
+    pub eq: [f32; 10],
+    pub crossfade: f32,
+    pub hungarian: Option<bool>,
+    pub shuffle: bool,
+    pub repeat: Repeat,
+    pub client_id: String,
+    pub scene: usize,
+    pub sidebar: bool,
+    pub liked: Vec<Track>,
+    pub recent: Vec<Track>,
+    pub country: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Repeat {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            folders: Vec::new(),
+            volume: 0.7,
+            eq_on: false,
+            eq: [0.0; 10],
+            crossfade: 0.0,
+            hungarian: None,
+            shuffle: false,
+            repeat: Repeat::Off,
+            client_id: String::new(),
+            scene: 0,
+            sidebar: true,
+            liked: Vec::new(),
+            recent: Vec::new(),
+            country: None,
+        }
+    }
+}
+
+pub struct Dirs {
+    pub data: PathBuf,
+    pub cache: PathBuf,
+}
+
+impl Dirs {
+    pub fn find() -> Self {
+        let base = |win: &str, xdg: &str, home: &str| {
+            let dir = if cfg!(windows) { std::env::var_os(win).map(PathBuf::from) } else { std::env::var_os(xdg).map(PathBuf::from) };
+            dir.or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(home))).unwrap_or_else(std::env::temp_dir).join("Nightjar")
+        };
+        let data = base("APPDATA", "XDG_CONFIG_HOME", ".config");
+        let cache = base("LOCALAPPDATA", "XDG_CACHE_HOME", ".cache");
+        let _ = std::fs::create_dir_all(&data);
+        let _ = std::fs::create_dir_all(&cache);
+        Self { data, cache }
+    }
+
+    pub fn settings(&self) -> PathBuf {
+        self.data.join("settings.json")
+    }
+    pub fn songs(&self) -> PathBuf {
+        self.cache.join("songs.json")
+    }
+    pub fn sign_in(&self) -> PathBuf {
+        self.data.join("spotify.bin")
+    }
+    pub fn soloist(&self) -> PathBuf {
+        self.cache.join("soloist")
+    }
+    pub fn soloist_data(&self) -> PathBuf {
+        self.data.join("soloist")
+    }
+    pub fn soloist_exe(&self) -> Option<PathBuf> {
+        let p = self.soloist().join(if cfg!(windows) { "soloist.exe" } else { "soloist" });
+        p.is_file().then_some(p)
+    }
+    /// Left behind after a key was saved. The key itself is Soloist's to keep.
+    pub fn soloist_key_mark(&self) -> PathBuf {
+        self.data.join("soloist-key-saved")
+    }
+}
+
+impl Settings {
+    pub fn load(path: &Path) -> Self {
+        let Ok(text) = std::fs::read(path) else { return Self::default() };
+        serde_json::from_slice(&text).unwrap_or_else(|_| {
+            // Keep the unreadable file for a look, and start fresh.
+            let _ = std::fs::rename(path, path.with_extension("broken.json"));
+            Self::default()
+        })
+    }
+
+    pub fn save(&self, path: &Path) {
+        let Ok(text) = serde_json::to_vec(self) else { return };
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+}
