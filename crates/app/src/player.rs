@@ -267,6 +267,22 @@ impl Player {
         self.start(0);
     }
 
+    /// Stops, and forgets the queue.
+    pub fn clear(&mut self) {
+        self.engine.stop();
+        if let Some(s) = &self.soloist {
+            s.pause();
+        }
+        self.queue.clear();
+        self.order.clear();
+        self.at = 0;
+        self.from = None;
+        self.follow = None;
+        self.prepared = None;
+        self.waiting = None;
+        self.station_title = None;
+    }
+
     /// Lets Spotify play a list whose songs it doesn't show us.
     pub fn play_whole(&mut self, c: &Collection) {
         self.queue.clear();

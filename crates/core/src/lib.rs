@@ -11,6 +11,13 @@ pub enum Source {
     Radio,
 }
 
+impl Source {
+    /// Music that other services stream, as opposed to Spotify's and the person's own files.
+    pub fn is_other_service(self) -> bool {
+        matches!(self, Self::Audius | Self::Radio)
+    }
+}
+
 /// Where a cover picture comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Art {

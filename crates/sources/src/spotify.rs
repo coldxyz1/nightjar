@@ -22,6 +22,13 @@ use std::time::{Duration, Instant};
 
 /// The person adds this address to their app on developer.spotify.com.
 pub const REDIRECT_URI: &str = "http://127.0.0.1:43821/callback";
+/// The web page of a song, an album, an artist or a playlist.
+pub fn link(uri: &str) -> Option<String> {
+    let (kind, id) = uri.strip_prefix("spotify:")?.split_once(':')?;
+    let known = matches!(kind, "track" | "album" | "artist" | "playlist" | "episode");
+    (known && !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| format!("https://open.spotify.com/{kind}/{id}"))
+}
+
 const PORT: u16 = 43821;
 const API: &str = "https://api.spotify.com/v1";
 const ACCOUNTS: &str = "https://accounts.spotify.com";

@@ -60,8 +60,10 @@ pub fn draw(app: &mut App, ui: &mut Ui, area: Rect, year: u16) {
     }
     let body = Rect::from_min_max(top.left_bottom(), area.max);
     if app.year.plays == 0 && app.year.minutes == 0 {
+        let others = app.others_on();
         if empty(&mut app.covers, ui, body, icons::MOON, t("Your first page is waiting", "Még üres az első oldal"),
-            t("Listen on this computer to start your year in music.", "Hallgass zenét ezen a gépen az évkönyv elindításához."),
+            if others { t("Listen on this computer to start your year in music.", "Hallgass zenét ezen a gépen az évkönyv elindításához.") }
+            else { t("Play your own files to start it. Spotify’s rules don’t allow counting its songs.", "A saját fájljaid lejátszásával indul. A Spotify szabályai nem engedik a számai mérését.") },
             Some((t("Find music", "Zenekeresés"), app.mood.accent.c32())))
         { app.go(Page::Home); }
         return;

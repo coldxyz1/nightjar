@@ -65,7 +65,7 @@ fn home(app: &mut App, ui: &mut Ui, area: Rect) {
     let h = (area.height() * 0.34).clamp(190.0, 320.0).min(w * 0.32).min(room_for_banner);
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
     hero::draw(app, ui, r);
-    if app.player.track().is_none() {
+    if app.player.track().is_none() && app.others_on() {
         let (strip, _) = ui.allocate_exact_size(vec2(ui.available_width(), 96.0), Sense::hover());
         let w = (strip.width() - 12.0) / 2.0;
         for (i, glyph, name, sub, tint, page) in [
@@ -510,7 +510,8 @@ fn open(app: &mut App, ui: &mut Ui, area: Rect, c: &Collection) {
 fn search(app: &mut App, ui: &mut Ui, area: Rect) {
     let q = plain(&app.search.text);
     if q.is_empty() {
-        empty(&mut app.covers, ui, area, icons::MAGNIFYING_GLASS, t("Search everything at once", "Keress mindenhol egyszerre"), t("Your files, Spotify, Audius and radio stations.", "A fájljaid, a Spotify, az Audius és a rádióadók."), None);
+        let others = app.others_on();
+        empty(&mut app.covers, ui, area, icons::MAGNIFYING_GLASS, t("Search everything at once", "Keress mindenhol egyszerre"), if others { t("Your files, Audius and radio stations.", "A fájljaid, az Audius és a rádióadók.") } else { t("Your files and Spotify.", "A fájljaid és a Spotify.") }, None);
         return;
     }
     let mine: Vec<Track> = app.files.iter().filter(|t| matches(t, &q)).take(6).cloned().collect();

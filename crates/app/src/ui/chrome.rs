@@ -49,7 +49,9 @@ pub fn sidebar(app: &mut App, ui: &mut Ui, r: Rect) {
         (Page::Year(year), icons::MOON, t("Nightbook", "Évkönyv")),
     ];
     let step = if short { 32.0 } else { 39.0 };
+    let others = app.others_on();
     for (page, glyph, name) in items {
+        if !others && matches!(page, Page::Audius | Page::Radio) { continue; }
         if nav(ui, Rect::from_min_size(pos2(r.left() + 8.0, y), vec2(r.width() - 16.0, step - 2.0)), glyph, name, app.page == page, wide, accent) {
             app.go(page);
         }
@@ -401,7 +403,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, r: Rect) {
     let half = ((r.width() - if compact { 682.0 } else { 832.0 }) * 0.5).clamp(72.0, 260.0)
         - if long { 21.0 } else { 0.0 };
     let title = app.player.station_title.as_deref().unwrap_or(&track.title);
-    let under = if app.player.station_title.is_some() { &track.title } else { &track.artist };
+    let from_spotify = track.source == Source::Spotify && !app.demo;
+    let credit = if track.artist.is_empty() { "Spotify".to_owned() } else { format!("{} · Spotify", track.artist) };
+    let under = if app.player.station_title.is_some() { &track.title } else if from_spotify { &credit } else { &track.artist };
     let x = disc.right() + 14.0 + 8.0 * change;
     let side = (mid - half - x - if long { 125.0 } else { 104.0 }).clamp(76.0, 270.0);
     let w = side.min(text_width(ui, title, bold(15.0)).max(text_width(ui, under, body(13.0))) + 4.0);
@@ -417,8 +421,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, r: Rect) {
     text(ui, pos2(x, y - 10.0), Align2::LEFT_CENTER, title, bold(15.0), TEXT, side);
     text(ui, pos2(x, y + 10.0), Align2::LEFT_CENTER, under, body(13.0), SOFT, side);
     focus_ring(ui, &whole, 12);
+    if from_spotify { whole.context_menu(|ui| super::lists::spotify_link(&track, ui)); }
     if whole.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(open).clicked() {
-        if app.page == Page::Lyrics { app.go_back(); } else if track.source == Source::Radio && app.settings.player == 0 { room::open(app, true); }
+        if app.page == Page::Lyrics { app.go_back(); } else if app.settings.player == 0 && !app.has_words(&track) { room::open(app, true); }
         else { app.go(Page::Lyrics); }
     }
     like(app, ui, &track, pos2(x + w + 23.0, y));

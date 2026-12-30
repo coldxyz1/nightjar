@@ -508,3 +508,11 @@ fn artists_and_history() {
     assert_eq!(client.top_artists().unwrap()[0].title, "Ada");
     assert_eq!(client.albums().unwrap().len(), 1);
 }
+
+#[test]
+fn links_lead_to_the_same_thing_on_spotify() {
+    assert_eq!(super::link("spotify:track:4uLU6hMCjMI75M1A2tKUQC").as_deref(), Some("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"));
+    for bad in ["", "C:\\music\\a.mp3", "spotify:track:", "spotify:local:a:b:c:1", "spotify:track:a/../b", "https://example.com"] {
+        assert_eq!(super::link(bad), None, "{bad}");
+    }
+}

@@ -251,6 +251,7 @@ pub fn no_lyrics(app: &App) -> (&'static str, &'static str) {
     match app.lyrics {
         Load::Loading => (t("Looking for the words…", "Keresem a szöveget…"), ""),
         Load::Failed(_) => (t("The lyrics didn’t load", "A dalszöveg nem töltődött be"), t("Check your connection. They’re asked for again with the next song.", "Ellenőrizd a kapcsolatot. A következő számnál újra megpróbálom.")),
+        _ if app.player.track().is_some_and(|t| t.source == nj_core::Source::Spotify) => (t("No lyrics from Spotify", "A Spotify nem ad dalszöveget"), t("Spotify doesn’t share its lyrics with other players, and doesn’t allow anyone else’s next to its songs.", "A Spotify nem adja ki a dalszövegeit más lejátszóknak, és mástól származót sem enged a számai mellé.")),
         _ => (t("No lyrics for this one", "Ehhez nincs dalszöveg"), t("Lyrics come from the file, a .lrc next to it, or lrclib.net.", "A szöveg a fájlból, a mellette lévő .lrc-ből vagy az lrclib.net-ről jön.")),
     }
 }

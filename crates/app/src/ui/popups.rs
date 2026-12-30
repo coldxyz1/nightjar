@@ -256,6 +256,8 @@ fn find(app: &mut App, ui: &mut Ui, all: Rect) {
         (Page::Settings, icons::GEAR, t("Settings", "Beállítások")),
         (Page::Year(super::year::latest(app)), icons::MOON, t("Nightbook", "Évkönyv")),
     ];
+    let others = app.others_on();
+    let pages = pages.into_iter().filter(|(p, ..)| others || !matches!(p, Page::Audius | Page::Radio));
     if q.is_empty() {
         hits.extend(app.settings.recent.iter().take(5).cloned().map(Hit::Song));
         hits.extend(pages.into_iter().take(3).map(|(p, i, n)| Hit::Go(p, i, n)));

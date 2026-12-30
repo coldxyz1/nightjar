@@ -144,7 +144,18 @@ pub fn queue_menu(app: &mut App, track: &Track, res: &egui::Response) {
             app.changed();
             ui.close();
         }
+        spotify_link(track, ui);
     });
+}
+
+/// The way back to a song on Spotify, which its rules ask for.
+pub fn spotify_link(track: &Track, ui: &mut Ui) {
+    if let Some(url) = nj_sources::spotify::link(&track.media).filter(|_| track.source == Source::Spotify)
+        && ui.button(t("Open in Spotify", "Megnyitás a Spotify-on")).clicked()
+    {
+        crate::app::open(&url);
+        ui.close();
+    }
 }
 
 /// Keep one index per album instead of copying every title and path on every frame.

@@ -90,6 +90,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, r: Rect) {
     let label = if now.loading { t("Loading…", "Betöltés…") }
         else if !now.playing { t("Paused", "Szünet") }
         else if track.source == Source::Radio { t("Live radio", "Élő rádió") }
+        else if track.source == Source::Spotify && !app.demo { t("Playing from Spotify", "A Spotify-ról szól") }
         else { t("Now playing", "Most szól") };
     let top = cy - if tall { 79.0 } else { 66.0 };
     light::bird(ui, pos2(x + 11.0, top), 25.0, accent);
@@ -106,7 +107,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, r: Rect) {
         app.player.toggle();
         app.changed();
     }
-    let record = track.source == Source::Radio;
+    let record = !app.has_words(track);
     let b = action(ui, pos2(a.rect.right() + 10.0, point.y),
         if record { icons::MUSIC_NOTES } else { icons::MICROPHONE_STAGE },
         if record { t("Player", "Lejátszó") } else { t("Lyrics", "Dalszöveg") }, None);

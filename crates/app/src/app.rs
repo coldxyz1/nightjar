@@ -286,9 +286,12 @@ impl App {
         self.scan();
         if let Some(c) = src::spotify::Client::restore(self.dirs.sign_in()) {
             self.spotify.client = Some(Arc::new(c));
+            self.settle_services();
             self.load_spotify();
+        } else {
+            self.settle_services();
+            self.load_audius();
         }
-        self.load_audius();
     }
 
     fn fill_demo(&mut self) {
@@ -496,7 +499,43 @@ impl App {
         }
         let (p, k) = (self.spotify.has_player, self.spotify.has_key);
         self.spotify = Spotify { has_player: p, has_key: k, ..Spotify::default() };
+        if self.player.track().is_some_and(|t| t.source == Source::Spotify) {
+            self.player.clear();
+        }
         self.player.stop_soloist();
+        self.settle_services();
+        self.load_audius();
+    }
+
+    /// Spotify's rules don't let an app mix it with another streaming service. While it's connected
+    /// there's Spotify and the person's own files; without it there's Audius and radio.
+    pub fn others_on(&self) -> bool {
+        self.spotify.client.is_none()
+    }
+
+    /// Whether lyrics can be looked up for a song at all.
+    pub fn has_words(&self, t: &Track) -> bool {
+        self.demo || matches!(t.source, Source::Local | Source::Audius)
+    }
+
+    fn settle_services(&mut self) {
+        let spotify = !self.others_on();
+        self.settings.set_aside(spotify);
+        self.save();
+        if spotify {
+            let other = |p: &Page| matches!(p, Page::Audius | Page::Radio);
+            self.back.retain(|p| !other(p));
+            self.forward.retain(|p| !other(p));
+            if other(&self.page) {
+                self.page = Page::Home;
+            }
+            self.audius = Load::Empty;
+            self.radio = Load::Empty;
+            if self.player.queue.iter().any(|t| t.source.is_other_service()) {
+                self.player.clear();
+            }
+        }
+        self.search = Search { text: std::mem::take(&mut self.search.text), typed: Some(Instant::now()), ..Search::default() };
     }
 
     pub fn get_soloist(&mut self) {
@@ -651,15 +690,15 @@ impl App {
             self.search.spotify = Load::Empty;
             return;
         }
-        self.search.audius = Load::Loading;
-        self.search.radio = Load::Loading;
-        let q = text.clone();
-        self.work(move || Msg::FoundAudius(q.clone(), src::audius::search(&q)));
-        let q = text.clone();
-        self.work(move || Msg::FoundRadio(q.clone(), src::radio::search(&q)));
         if let Some(c) = self.spotify.client.clone() {
             self.search.spotify = Load::Loading;
             self.work(move || Msg::FoundSpotify(text.clone(), c.search(&text)));
+        } else {
+            self.search.audius = Load::Loading;
+            self.search.radio = Load::Loading;
+            let q = text.clone();
+            self.work(move || Msg::FoundAudius(q.clone(), src::audius::search(&q)));
+            self.work(move || Msg::FoundRadio(text.clone(), src::radio::search(&text)));
         }
     }
 
@@ -670,6 +709,8 @@ impl App {
                 self.scanning = None;
                 self.files = l;
             }
+            // Asked for before Spotify was connected.
+            Msg::Audius(_) | Msg::Radio(_) | Msg::FoundAudius(..) | Msg::FoundRadio(..) if !self.others_on() => {}
             Msg::Audius(r) => self.audius = Load::take(r),
             Msg::Radio(r) => self.radio = Load::take(r),
             Msg::FoundAudius(q, r) if q == self.search.asked => self.search.audius = Load::take(r),
@@ -681,6 +722,7 @@ impl App {
                 match r {
                     Ok(c) => {
                         self.spotify.client = Some(Arc::new(c));
+                        self.settle_services();
                         self.say(t("Spotify is connected.", "A Spotify csatlakoztatva."), false);
                         self.load_spotify();
                     }
@@ -790,7 +832,8 @@ impl App {
         }
         self.waveform = None;
         self.lyrics = Load::Ready(None);
-        if track.source != Source::Radio && track.duration_ms > 0 {
+        // Spotify's rules don't allow another service's lyrics next to its songs.
+        if matches!(track.source, Source::Local | Source::Audius) && track.duration_ms > 0 {
             self.lyrics = Load::Loading;
             let (tr, dir) = (track.clone(), self.dirs.cache.join("lyrics"));
             self.work(move || Msg::Lyrics(tr.id.clone(), src::lyrics::find(&tr, &dir)));
@@ -917,8 +960,9 @@ impl App {
         }
         self.heard = (Instant::now(), now.position_ms);
         // After a longer pause between frames, nobody knows how much of it was heard.
+        // Spotify's rules don't allow counting what's played there.
         if now.playing && !now.loading && passed < Duration::from_secs(90)
-            && let Some(t) = self.player.track()
+            && let Some(t) = self.player.track().filter(|t| t.source != Source::Spotify)
         {
             let c = crate::clock::now();
             self.history.listen(t, passed.as_millis() as u64, (c.year, c.month, c.hour));

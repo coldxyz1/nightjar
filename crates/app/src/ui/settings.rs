@@ -307,8 +307,8 @@ fn field(ui: &mut Ui, r: Rect, name: &str, value: &mut String, hint: &str, secre
 /// Everything goes through Spotify's own pages and its own player, so it takes a few steps, once.
 fn spotify(app: &mut App, ui: &mut Ui) {
     let accent = app.mood.accent.c32();
-    let intro = line(ui, 62.0);
-    paragraph(ui, intro.min + vec2(4.0, 0.0), t("Set up once, in about five minutes. Songs play through Soloist, Spotify’s own player, so your account has to be Premium.", "Egyszer kell beállítani, nagyjából öt perc. A számok a Soloiston, a Spotify saját lejátszóján szólnak, ezért Premium fiók kell hozzá."), body(13.5), SOFT, intro.width() - 10.0);
+    let intro = line(ui, 84.0);
+    paragraph(ui, intro.min + vec2(4.0, 0.0), t("Set up once, in about five minutes. Songs play through Soloist, Spotify’s own player, so your account has to be Premium. Spotify doesn’t allow other services next to it, so Audius and radio step aside while it’s connected.", "Egyszer kell beállítani, nagyjából öt perc. A számok a Soloiston, a Spotify saját lejátszóján szólnak, ezért Premium fiók kell hozzá. A Spotify nem enged más szolgáltatást maga mellé, ezért amíg csatlakoztatva van, az Audius és a rádió eltűnik."), body(13.5), SOFT, intro.width() - 10.0);
     let gap = |ui: &mut Ui| ui.add_space(8.0);
 
     // 1: the library.
