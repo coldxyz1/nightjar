@@ -384,12 +384,12 @@ fn the_spectrum_shows_what_is_heard() {
     rig.engine.set_volume(0.0);
     rig.play_file(1, &song.0, 0);
     rig.pull(9_600);
-    std::thread::sleep(Duration::from_millis(20));
+    rig.pull_until("the tone", |rig| rig.engine.spectrum().iter().any(|bar| *bar > 0.8));
     let bars = rig.engine.spectrum();
     let top = (0..BARS)
         .max_by(|a, b| bars[*a].total_cmp(&bars[*b]))
         .unwrap();
-    assert!(top.abs_diff(25) <= 1 && bars[top] > 0.8, "{bars:?}");
+    assert!(top.abs_diff(25) <= 1, "{bars:?}");
     rig.engine.pause();
     rig.pull_until("silence", |rig| rig.engine.spectrum() == [0.0; BARS]);
 }
