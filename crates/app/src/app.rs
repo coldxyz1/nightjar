@@ -3,6 +3,7 @@
 use crate::backdrop::{Backdrop, Look};
 use crate::color::Mood;
 use crate::covers::Covers;
+use crate::history::{History, Summary};
 use crate::jobs::Jobs;
 use crate::lang::t;
 use crate::player::{Notice, Player};
@@ -48,6 +49,8 @@ pub enum Page {
     Queue,
     Lyrics,
     Settings,
+    /// The listening summary of a year.
+    Year(u16),
     Open(Collection),
     Search,
 }
@@ -154,6 +157,11 @@ pub struct App {
     pub artist_albums: Load<Vec<Collection>>,
     pub lyrics: Load<Option<Arc<Lyrics>>>,
     pub waveform: Option<Vec<u8>>,
+    pub history: History,
+    /// The summary that `Page::Year` shows.
+    pub year: Summary,
+    /// When listening time was last added up, and where the song was.
+    heard: (Instant, u64),
 
     pub mood: Mood,
     mood_from: Mood,
@@ -168,7 +176,6 @@ pub struct App {
     pub toasts: Vec<Toast>,
     asks: Vec<Ask>,
     save_at: Option<Instant>,
-    pub hidden: bool,
     pub demo: bool,
     current: String,
     #[cfg(windows)]
@@ -199,6 +206,7 @@ impl App {
         let (tx, rx) = mpsc::channel();
         let covers = Covers::new(dirs.cache.join("covers"));
         let dusk = Mood::dusk();
+        let history = if demo { History::demo(&crate::demo::tracks(Source::Spotify), 2026) } else { History::load(dirs.history()) };
         let mut app = Self {
             ctx: ctx.clone(),
             player,
@@ -228,6 +236,9 @@ impl App {
             artist_albums: Load::Empty,
             lyrics: Load::Empty,
             waveform: None,
+            history,
+            year: Summary::default(),
+            heard: (Instant::now(), 0),
             mood: dusk,
             mood_from: dusk,
             mood_to: dusk,
@@ -239,7 +250,6 @@ impl App {
             toasts: Vec::new(),
             asks: Vec::new(),
             save_at: None,
-            hidden: false,
             demo,
             current: String::new(),
             settings,
@@ -325,6 +335,7 @@ impl App {
         if self.demo {
             return;
         }
+        self.history.save();
         self.settings.volume = self.player.volume;
         self.settings.shuffle = self.player.shuffle;
         self.settings.repeat = self.player.repeat;
@@ -382,6 +393,7 @@ impl App {
             Page::Radio if !matches!(self.radio, Load::Ready(_) | Load::Loading) => self.load_radio(),
             Page::Audius if !matches!(self.audius, Load::Ready(_) | Load::Loading) => self.load_audius(),
             Page::Open(c) => self.load_collection(&c),
+            Page::Year(y) => self.year = self.history.summary(y),
             _ => {}
         }
     }
@@ -803,7 +815,9 @@ impl App {
     }
 
     fn refresh_mood(&mut self) {
+        let own = self.settings.theme.hue;
         let target = match self.player.track().and_then(|t| t.art.clone()) {
+            _ if own.is_some() => Mood::of_hue(own.unwrap_or_default()),
             Some(art) => {
                 self.covers.get(&self.ctx.clone(), &art, 40.0);
                 match self.covers.mood(&art) {
@@ -842,6 +856,7 @@ impl App {
                 }
             }
         }
+        self.add_up();
         if let Some(d) = self.player.next_check() {
             ctx.request_repaint_after(d);
         }
@@ -863,7 +878,7 @@ impl App {
             let e = 1.0 - (1.0 - k).powi(3);
             self.mood = if k >= 1.0 || self.demo { self.mood_to } else { self.mood_from.mix(self.mood_to, e) };
             if self.mood != self.mood_to {
-                ctx.request_repaint_after(Duration::from_millis(33));
+                ctx.request_repaint();
             }
         }
         self.backdrop.set(Look { left: self.mood.left, right: self.mood.right, glow: if self.stage { 1.0 } else { 0.72 }, drift: self.drift });
@@ -888,6 +903,31 @@ impl App {
             if let Some(k) = &mut self.media_keys {
                 k.state(now.playing, now.position_ms);
             }
+        }
+    }
+
+    /// Notes how long the song has been heard since the last time. Runs every few seconds.
+    fn add_up(&mut self) {
+        if self.demo {
+            return;
+        }
+        let now = self.player.now();
+        let passed = self.heard.0.elapsed();
+        if passed < Duration::from_secs(5) {
+            return;
+        }
+        // Back at the start: it's playing again.
+        if now.position_ms + 4000 < self.heard.1 && now.position_ms < 15_000 {
+            self.history.restart();
+        }
+        self.heard = (Instant::now(), now.position_ms);
+        // After a longer pause between frames, nobody knows how much of it was heard.
+        if now.playing && !now.loading && passed < Duration::from_secs(90)
+            && let Some(t) = self.player.track()
+        {
+            let c = crate::clock::now();
+            self.history.listen(t, passed.as_millis() as u64, (c.year, c.month, c.hour));
+            self.save();
         }
     }
 

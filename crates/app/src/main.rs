@@ -2,9 +2,11 @@
 
 mod app;
 mod backdrop;
+mod clock;
 mod color;
 mod covers;
 mod demo;
+mod history;
 mod icons;
 mod jobs;
 mod lang;
@@ -25,9 +27,10 @@ use egui::vec2;
 impl shell::App for App {
     fn ui(&mut self, ui: &mut egui::Ui) {
         self.update();
-        if !self.hidden {
-            ui::draw(self, ui);
-        }
+        ui::draw(self, ui);
+    }
+    fn background(&mut self) {
+        self.update();
     }
     fn backdrop(&mut self) -> &backdrop::Backdrop {
         &self.backdrop
@@ -42,10 +45,9 @@ impl shell::App for App {
         }
     }
     fn hidden(&mut self, hidden: bool) {
-        if hidden && !self.hidden {
+        if hidden {
             self.covers.shrink();
         }
-        self.hidden = hidden;
     }
     fn closing(&mut self) {
         self.save_now();

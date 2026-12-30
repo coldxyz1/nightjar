@@ -505,7 +505,7 @@ impl Control {
             }
             Report::Failed(message) => {
                 if self.current == Some(id) {
-                    self.fail(message);
+                    self.fail(|token| Event::Failed { token, message });
                 } else if let Some(next) = self.next.as_mut().filter(|next| next.song == Some(id)) {
                     next.failed = Some(message);
                     next.song = None;
@@ -517,7 +517,7 @@ impl Control {
     }
 
     /// Reports the current song as failed and goes quiet.
-    fn fail(&mut self, message: String) {
+    fn fail(&mut self, event: impl FnOnce(u64) -> Event) {
         let Some(token) = self.current().map(|song| song.token) else {
             return;
         };
@@ -529,7 +529,7 @@ impl Control {
         self.current = None;
         self.next = None;
         self.drop_unheard();
-        self.emit(Event::Failed { token, message });
+        self.emit(event(token));
     }
 
     fn read_notes(&mut self) {
@@ -709,7 +709,7 @@ impl Control {
     fn start_device_or_fail(&mut self) {
         self.lost_since = None;
         if let Err(message) = self.start_device() {
-            self.fail(message);
+            self.fail(|token| Event::NoDevice { token, message });
         }
     }
 

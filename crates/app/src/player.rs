@@ -627,6 +627,11 @@ impl Player {
                     }
                 }
                 Event::Failed { .. } => {}
+                Event::NoDevice { message, .. } => {
+                    if !self.on_soloist() {
+                        out.push(Notice::Problem(message));
+                    }
+                }
                 Event::StreamTitle { title, .. } => {
                     self.station_title = Some(title).filter(|t| !t.trim().is_empty());
                     out.push(Notice::Changed);
@@ -803,7 +808,7 @@ impl Player {
         }
         let now = self.now();
         if !self.on_soloist() || !now.playing || self.demo.is_some() {
-            return self.soloist.is_some().then_some(Duration::from_secs(30));
+            return (self.soloist.is_some() || now.playing).then_some(Duration::from_secs(30));
         }
         let left = now.duration_ms.saturating_sub(now.position_ms);
         Some(match left {
@@ -1108,6 +1113,21 @@ mod tests {
         let n = t.p.tick();
         assert_eq!(t.on(), "c");
         assert!(n.iter().any(|n| matches!(n, Notice::Problem(_))));
+    }
+
+    #[test]
+    fn without_a_sound_device_the_queue_stays_where_it_is() {
+        let mut t = Test::new();
+        t.play(&["a", "b", "c"], 0);
+        let token = t.w.borrow().song.unwrap().0;
+        t.w.borrow_mut().song = None;
+        t.w.borrow_mut().events.push(Event::NoDevice { token, message: "none".into() });
+        let n = t.p.tick();
+        assert!(matches!(n[..], [Notice::Problem(_)]));
+        assert_eq!((t.on().as_str(), t.p.now().playing), ("a", false));
+        // Pressing Play tries again.
+        t.p.toggle();
+        assert_eq!(t.log(), "engine a, engine a");
     }
 
     #[test]

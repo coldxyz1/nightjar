@@ -65,7 +65,13 @@ pub enum Event {
     Ended {
         token: u64,
     },
+    /// The song can't be played.
     Failed {
+        token: u64,
+        message: String,
+    },
+    /// There's nothing to play sound on. Other songs won't fare better.
+    NoDevice {
         token: u64,
         message: String,
     },
@@ -98,7 +104,7 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Never fails: without a sound device, `play` reports `Event::Failed`.
+    /// Never fails: without a sound device, `play` reports `Event::NoDevice`.
     /// `wake` is called from other threads when there's something new to draw.
     pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         Self::with(Box::new(Speakers), Timing::default(), wake)

@@ -66,6 +66,12 @@ impl Mood {
         Self::from_hues([0.62, 0.11, 0.62], [0.42, 0.12, 4.75])
     }
 
+    /// The colours around one hue, in degrees.
+    pub fn of_hue(degrees: f32) -> Self {
+        let h = degrees.to_radians();
+        Self::from_hues([0.6, 0.13, h], [0.5, 0.12, h - 0.7])
+    }
+
     fn from_hues(a: [f32; 3], b: [f32; 3]) -> Self {
         // Orange and yellow turn to brown in the dark, so as light on the sky they lean to rose.
         let glow = |c: [f32; 3], l: f32| {

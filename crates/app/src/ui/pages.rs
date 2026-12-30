@@ -28,7 +28,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, area: Rect) {
         Page::Queue => queue(app, ui, area),
         Page::Open(c) => open(app, ui, area, &c),
         Page::Search => search(app, ui, area),
-        Page::Lyrics | Page::Settings => {}
+        Page::Lyrics | Page::Settings | Page::Year(_) => {}
     }
 }
 

@@ -448,7 +448,7 @@ fn without_a_device_playing_fails() {
     let song = wav(48_000, 48_000, noise(1));
     rig.engine.play(4, file(&song.0), 0);
     rig.until("the event", || {
-        rig.saw(|event| matches!(event, Event::Failed { token: 4, .. }))
+        rig.saw(|event| matches!(event, Event::NoDevice { token: 4, .. }))
     });
     rig.wait_for_state(State::Idle);
 }

@@ -26,6 +26,8 @@ pub enum Ask {
 
 pub trait App {
     fn ui(&mut self, ui: &mut egui::Ui);
+    /// Keeps the music going while there's no window to draw.
+    fn background(&mut self);
     fn backdrop(&mut self) -> &Backdrop;
     fn asks(&mut self) -> Vec<Ask>;
     fn window_created(&mut self, window: &Window);
@@ -53,6 +55,13 @@ impl Painter {
             size: [0; 2],
             backdrop_version: 0,
         }
+    }
+
+    /// Takes in new pictures and letters without drawing.
+    fn keep_up(&mut self, textures: &egui::TexturesDelta) {
+        let mut none = [[0u8; 4]; 1];
+        self.renderer.render(&mut BufferMutRef::new(&mut none, 1, 1), &[], textures, 1.0);
+        self.size = [0; 2];
     }
 
     /// Draws a frame and returns what changed, in pixels. Nothing changed: an empty list.
@@ -189,7 +198,43 @@ struct Live {
     window: Rc<Window>,
     input: egui_winit::State,
     next: Option<Instant>,
+    hidden: bool,
+    pace: Pace,
     normal_size: Option<(winit::dpi::PhysicalSize<u32>, PhysicalPosition<i32>, bool)>,
+}
+
+/// Spreads the frames of a movement evenly: one for each time the screen refreshes, or for every
+/// second or third time if drawing takes too long for that.
+struct Pace {
+    refresh: Duration,
+    last: Instant,
+    /// How long a frame takes, evened out.
+    cost: f32,
+}
+
+impl Pace {
+    fn new(window: &Window) -> Self {
+        let mut p = Self { refresh: Duration::from_micros(16_667), last: Instant::now(), cost: 0.0 };
+        p.look(window);
+        p
+    }
+
+    fn look(&mut self, window: &Window) {
+        if let Some(mhz) = window.current_monitor().and_then(|m| m.refresh_rate_millihertz()) {
+            self.refresh = Duration::from_secs_f64(1000.0 / f64::from(mhz.clamp(50_000, 165_000)));
+        }
+    }
+
+    fn drew(&mut self, started: Instant) {
+        self.last = started;
+        self.cost += (started.elapsed().as_secs_f32() - self.cost) * 0.12;
+    }
+
+    fn earliest(&self) -> Instant {
+        let room = self.refresh.as_secs_f32() * 0.65;
+        let skip = (self.cost / room).ceil().clamp(1.0, 4.0) as u32;
+        self.last + self.refresh * skip
+    }
 }
 
 pub struct Shell<A> {
@@ -234,6 +279,16 @@ pub fn run<A: App>(size: Vec2, stats: bool, make: impl FnOnce(&Context, EventLoo
 }
 
 impl<A: App> Shell<A> {
+    /// Nothing asks a minimized window to draw, but the next song still has to come.
+    fn unseen_frame(&mut self) {
+        let Some(live) = &mut self.live else { return };
+        let raw = live.input.take_egui_input(&live.window);
+        let app = &mut self.app;
+        let out = self.ctx.run_ui(raw, |_| app.background());
+        self.painter.keep_up(&out.textures_delta);
+        self.obey();
+    }
+
     fn frame(&mut self) {
         let Some(live) = &mut self.live else { return };
         let started = Instant::now();
@@ -266,6 +321,7 @@ impl<A: App> Shell<A> {
                 .collect();
             let _ = pixels.present_with_damage(&rects);
         }
+        live.pace.drew(started);
         if let Some(s) = &mut self.stats {
             s.frames += 1;
             s.spent += started.elapsed();
@@ -281,6 +337,12 @@ impl<A: App> Shell<A> {
                 *s = Stats::default();
             }
         }
+        self.obey();
+    }
+
+    /// Does to the window what the app asked for.
+    fn obey(&mut self) {
+        let Some(live) = &mut self.live else { return };
         for ask in self.app.asks() {
             match ask {
                 Ask::Title(t) if t != self.title => {
@@ -344,7 +406,8 @@ impl<A: App> ApplicationHandler<Wake> for Shell<A> {
         };
         let input = egui_winit::State::new(self.ctx.clone(), egui::ViewportId::ROOT, &window, Some(window.scale_factor() as f32), None, None);
         self.app.window_created(&window);
-        self.live = Some(Live { surface, window, input, next: None, normal_size: None });
+        let pace = Pace::new(&window);
+        self.live = Some(Live { surface, window, input, next: None, hidden: false, pace, normal_size: None });
         // Drawn once before it's shown, so there's no empty white window.
         self.frame();
         self.frame();
@@ -361,7 +424,9 @@ impl<A: App> ApplicationHandler<Wake> for Shell<A> {
     }
 
     fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
-        if let (StartCause::ResumeTimeReached { .. }, Some(l)) = (cause, &self.live) {
+        if let (StartCause::ResumeTimeReached { .. }, Some(l)) = (cause, &self.live)
+            && !l.hidden
+        {
             l.window.request_redraw();
         }
     }
@@ -374,11 +439,22 @@ impl<A: App> ApplicationHandler<Wake> for Shell<A> {
                 events.exit();
             }
             event => {
-                if let WindowEvent::Occluded(hidden) = event {
+                let hidden = match event {
+                    WindowEvent::Occluded(hidden) => Some(hidden),
+                    WindowEvent::Resized(s) => Some(s.width == 0 || s.height == 0),
+                    _ => None,
+                };
+                if let (Some(hidden), Some(l)) = (hidden, &mut self.live)
+                    && l.hidden != hidden
+                {
+                    l.hidden = hidden;
                     self.app.hidden(hidden);
+                    if !hidden {
+                        l.window.request_redraw();
+                    }
                 }
-                if let WindowEvent::Resized(s) = event {
-                    self.app.hidden(s.width == 0);
+                if let (WindowEvent::Moved(_), Some(l)) = (&event, &mut self.live) {
+                    l.pace.look(&l.window);
                 }
                 if let Some(l) = &mut self.live
                     && l.input.on_window_event(&l.window, &event).repaint
@@ -391,10 +467,15 @@ impl<A: App> ApplicationHandler<Wake> for Shell<A> {
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         let Some(l) = &mut self.live else { return };
-        match l.next {
+        let due = l.next.map(|at| if l.hidden { at } else { at.max(l.pace.earliest()) });
+        match due {
             Some(at) if at <= Instant::now() => {
                 l.next = None;
-                l.window.request_redraw();
+                if l.hidden {
+                    self.unseen_frame();
+                } else {
+                    l.window.request_redraw();
+                }
                 events.set_control_flow(ControlFlow::Wait);
             }
             Some(at) => events.set_control_flow(ControlFlow::WaitUntil(at)),

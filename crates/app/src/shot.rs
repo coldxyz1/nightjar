@@ -27,6 +27,7 @@ pub fn take(page: &str, file: &str, size: &str) {
             app.settings.scene = more.parse().unwrap_or(0);
             app.stage = true;
         }
+        "year" => app.go(Page::Year(2026)),
         "mini" => app.mini = true,
         "eq" => {
             app.popup = Some(Popup::Equalizer);

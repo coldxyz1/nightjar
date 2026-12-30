@@ -16,7 +16,10 @@ pub struct Settings {
     pub shuffle: bool,
     pub repeat: Repeat,
     pub client_id: String,
+    /// The full-screen scene, and the look of the now-playing page.
     pub scene: usize,
+    pub player: usize,
+    pub theme: Theme,
     pub sidebar: bool,
     pub liked: Vec<Track>,
     pub recent: Vec<Track>,
@@ -29,6 +32,17 @@ pub enum Repeat {
     Off,
     All,
     One,
+}
+
+/// Where the colours come from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Theme {
+    /// A hue in degrees for people who want the same colours for every song. `None`: from the cover.
+    pub hue: Option<f32>,
+    /// Flat, solid panels instead of glass.
+    pub plain: bool,
+    /// No drifting lights and no gliding: things change at once.
+    pub still: bool,
 }
 
 impl Default for Settings {
@@ -44,6 +58,8 @@ impl Default for Settings {
             repeat: Repeat::Off,
             client_id: String::new(),
             scene: 0,
+            player: 0,
+            theme: Theme::default(),
             sidebar: true,
             liked: Vec::new(),
             recent: Vec::new(),
@@ -72,6 +88,9 @@ impl Dirs {
 
     pub fn settings(&self) -> PathBuf {
         self.data.join("settings.json")
+    }
+    pub fn history(&self) -> PathBuf {
+        self.data.join("listening.json")
     }
     pub fn songs(&self) -> PathBuf {
         self.cache.join("songs.json")
