@@ -4,6 +4,12 @@ A light music player for Windows, written in Rust. Your own files, Spotify Premi
 
 It draws everything itself instead of running a web browser inside. With its window open it takes about 35 MB of memory, and the whole program is one 10 MB file.
 
+![Home](docs/pictures/home.webp)
+
+| | |
+| --- | --- |
+| ![Lyrics](docs/pictures/lyrics.webp) | ![Full-screen turntable](docs/pictures/turntable.webp) |
+
 ## Download
 
 Get **Nightjar.exe** from the [releases page](https://github.com/coldxyz1/nightjar/releases) and open it. There's nothing to install. You need 64-bit Windows 10 or 11.
@@ -22,6 +28,16 @@ This is a beta: things can still change or break. If something does, [tell us](h
 | **Radio** | Thousands of live stations from [radio-browser.info](https://www.radio-browser.info) |
 
 Songs from all of them can go in the same queue. For your own files, Audius and radio there's also an equalizer, crossfade and playing without gaps.
+
+## What else it does
+
+- **Eight player looks**, from vinyl and cassette to a paper print, and **sixteen full-screen scenes**
+- **Lyrics that light up word by word**, in four styles
+- **Nightbook**, your year in music, made from what you play here. It never leaves your computer
+- **Colours from the cover** or your own, and a setting for less motion
+- A mini player, a sleep timer, and a quick search with Ctrl+K
+
+![Nightbook](docs/pictures/nightbook.webp)
 
 ## Setting up Spotify
 

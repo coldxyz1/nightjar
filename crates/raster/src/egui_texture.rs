@@ -18,7 +18,7 @@ pub struct EguiTexture {
     pub height: usize,
     pub fsize: Vec2,
     pub options: TextureOptions,
-    /// Nothing of it is see-through. Added for `turned`.
+    /// Nothing of it is see-through. Added for `pictures`.
     pub opaque: bool,
 }
 

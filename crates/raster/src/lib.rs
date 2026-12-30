@@ -11,12 +11,14 @@ mod color;
 mod egui_texture;
 #[allow(dead_code, clippy::all)]
 mod math;
+mod blend;
+mod pictures;
 mod pool;
+mod scan;
 #[allow(dead_code, clippy::all)]
 mod raster;
 #[allow(dead_code, clippy::all)]
 mod render;
-mod turned;
 
 use color::{AvailableImpl, swizzle_rgba_bgra};
 use egui::ahash::HashMap;
@@ -58,6 +60,33 @@ impl<'a> BufferMutRef<'a> {
     }
 }
 
+/// Lets what's drawn between two marks fade into what's behind it, at the top and bottom of an area.
+/// Both marks are paint callbacks with the same area and the same values.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fade {
+    pub start: bool,
+    /// How much of it fades at each end, from 0 to 1.
+    pub top: f32,
+    pub bottom: f32,
+    /// How far it reaches, in points.
+    pub height: f32,
+}
+
+impl Fade {
+    pub fn of(p: &Primitive) -> Option<(Rect, Self)> {
+        let Primitive::Callback(c) = p else { return None };
+        c.callback.downcast_ref::<Self>().map(|f| (c.rect, *f))
+    }
+}
+
+/// Something to draw, in pixels.
+enum Part {
+    /// A clip, triangles, and whether they're very large.
+    Shapes(Rect, Mesh, bool),
+    /// The area, where the ends really are, and how it fades.
+    Fade(Rect, Rect, Fade),
+}
+
 /// A place in the shapes of a frame: before the first triangle that uses this corner or a later one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Cut {
@@ -82,6 +111,9 @@ impl Cut {
 
 /// Smaller areas than this are drawn faster than other threads can be woken up.
 const WORTH_SHARING: f32 = 24_000.0;
+
+/// The pixels of a strip: 160 kB.
+const STRIP: usize = 40_000;
 
 pub struct Raster {
     textures: HashMap<TextureId, EguiTexture>,
@@ -144,7 +176,8 @@ impl Raster {
         let parts = within(jobs, area, span, ppp);
         let threads = self.pool.len() + 1;
         let share = threads > 1 && area.area() > WORTH_SHARING;
-        let rows = if share { (last - first).div_ceil(threads * 3).max(8) } else { last - first };
+        // Every layer goes over a strip again, so a strip has to stay in the core's own cache.
+        let rows = (STRIP / width).max(8);
         let strips: Vec<Strip> = pixels[first * width..last * width].chunks_mut(rows * width).enumerate().map(|(i, p)| Mutex::new(Some((p, first + i * rows)))).collect();
         let next = std::sync::atomic::AtomicUsize::new(0);
         let work = || {
@@ -159,24 +192,89 @@ impl Raster {
         if share { self.pool.run(&work) } else { work() }
     }
 
-    fn strip(&self, mut target: BufferMutRef, y: usize, parts: &[(Rect, Mesh, bool)]) {
+    fn strip(&self, mut target: BufferMutRef, y: usize, parts: &[Part]) {
         let up = Vec2::new(0.0, -(y as f32));
         let bottom = target.height as f32;
-        for (clip, mesh, huge) in parts {
+        let mut behind = Vec::new();
+        let mut near: Vec<[u32; 3]> = Vec::new();
+        for part in parts {
+            let (clip, mesh, huge) = match part {
+                Part::Shapes(clip, mesh, huge) => (clip, mesh, huge),
+                Part::Fade(clip, all, fade) => {
+                    if fade.start {
+                        behind.push(keep(&mut target, clip.translate(up), all.translate(up), fade));
+                    } else if let Some(kept) = behind.pop() {
+                        fade_into(&mut target, kept);
+                    }
+                    continue;
+                }
+            };
             let clip = clip.translate(up);
             if clip.max.y <= 0.0 || clip.min.y >= bottom {
                 continue;
             }
-            if let Some(t) = self.textures.get(&mesh.texture_id).filter(|t| turned::fits(mesh, t)) {
-                turned::draw(&mut target, clip, mesh, up, t);
+            if mesh.texture_id != TextureId::default()
+                && let Some(t) = self.textures.get(&mesh.texture_id).filter(|t| pictures::fits(t))
+            {
+                pictures::draw(&mut target, clip, mesh, up, t);
                 continue;
             }
-            // Fewer steps between pixels for very large shapes, so that the numbers stay in range.
-            if *huge {
-                render::draw_egui_mesh::<2>(self.simd, &self.textures, &mut target, &clip, mesh, up, true, true);
-            } else {
-                render::draw_egui_mesh::<8>(self.simd, &self.textures, &mut target, &clip, mesh, up, true, true);
+            // Only what reaches into this strip.
+            let y = |i: u32| mesh.vertices[i as usize].pos.y + up.y;
+            let (low, high) = (clip.min.y.max(0.0), clip.max.y.min(bottom));
+            near.clear();
+            near.extend(mesh.indices.as_chunks::<3>().0.iter().filter(|t| {
+                let [a, b, c] = t.map(y);
+                !(a < low && b < low && c < low || a > high && b > high && c > high)
+            }));
+            // Text and shapes come mixed. The text needs the general way.
+            let shape = |t: &[u32; 3]| t.iter().all(|i| mesh.vertices[*i as usize].uv == Pos2::ZERO);
+            for run in near.chunk_by(|a, b| shape(a) == shape(b)) {
+                let list = run.as_flattened();
+                if shape(&run[0]) {
+                    pictures::draw_shapes(&mut target, clip, mesh, list, up);
+                } else if *huge {
+                    // Fewer steps between pixels for very large ones, so that the numbers stay in range.
+                    render::draw_egui_mesh::<2>(self.simd, &self.textures, &mut target, &clip, mesh, list, up, true, true);
+                } else {
+                    render::draw_egui_mesh::<8>(self.simd, &self.textures, &mut target, &clip, mesh, list, up, true, true);
+                }
             }
+        }
+    }
+}
+
+/// Rows of pixels: the first column, the row, how much of what's drawn over them stays (of 256),
+/// and what they were.
+type Kept = Vec<(usize, usize, u16, Vec<[u8; 4]>)>;
+
+fn keep(target: &mut BufferMutRef, clip: Rect, all: Rect, fade: &Fade) -> Kept {
+    let side = |v: f32, most: usize| (v.round().max(0.0) as usize).min(most);
+    let (x0, x1) = (side(clip.min.x, target.width), side(clip.max.x, target.width));
+    let (y0, y1) = (side(clip.min.y, target.height), side(clip.max.y, target.height));
+    let mut kept = Kept::new();
+    if x0 >= x1 {
+        return kept;
+    }
+    for y in y0..y1 {
+        let middle = y as f32 + 0.5;
+        let hidden = |away: f32, how: f32| {
+            let k = (away / fade.height).clamp(0.0, 1.0);
+            how * (1.0 - k * k * (3.0 - 2.0 * k))
+        };
+        let gone = hidden(middle - all.min.y, fade.top).max(hidden(all.max.y - middle, fade.bottom));
+        if gone > 0.002 {
+            kept.push((x0, y, (256.0 * (1.0 - gone)) as u16, target.get_mut_span(x0, x1, y).to_vec()));
+        }
+    }
+    kept
+}
+
+fn fade_into(target: &mut BufferMutRef, kept: Kept) {
+    for (x, y, stays, row) in kept {
+        let drawn = target.get_mut_span(x, x + row.len(), y);
+        for (to, was) in drawn.as_flattened_mut().iter_mut().zip(row.as_flattened()) {
+            *to = ((*to as u16 * stays + *was as u16 * (256 - stays) + 128) >> 8) as u8;
         }
     }
 }
@@ -184,11 +282,19 @@ impl Raster {
 type Strip<'a> = Mutex<Option<(&'a mut [[u8; 4]], usize)>>;
 
 /// The triangles that can touch an area, in pixels, facing the way the pixel code wants them, with
-/// their clip and whether they're very large.
-fn within(jobs: &[ClippedPrimitive], area: Rect, span: Range<Cut>, ppp: f32) -> Vec<(Rect, Mesh, bool)> {
+/// their clip and whether they're very large, and the marks of fading areas.
+fn within(jobs: &[ClippedPrimitive], area: Rect, span: Range<Cut>, ppp: f32) -> Vec<Part> {
     let mut out = Vec::new();
     for (at, job) in jobs.iter().enumerate() {
         let clip = (job.clip_rect * ppp).intersect(area);
+        if let Some((all, mut fade)) = Fade::of(&job.primitive) {
+            // A cut is never between the two marks, so they come together.
+            if (span.start..span.end).contains(&Cut { job: at, vertex: 0 }) {
+                fade.height *= ppp;
+                out.push(Part::Fade(clip.intersect(all * ppp), all * ppp, fade));
+            }
+            continue;
+        }
         let Primitive::Mesh(m) = &job.primitive else { continue };
         if !clip.is_positive() {
             continue;
@@ -227,7 +333,8 @@ fn within(jobs: &[ClippedPrimitive], area: Rect, span: Range<Cut>, ppp: f32) -> 
         }
         let size = bounds.size();
         if !part.indices.is_empty() && size.x <= 16_384.0 && size.y <= 16_384.0 {
-            out.push((clip, part, size.x > 4096.0 || size.y > 4096.0));
+            let bounds = Rect::from_min_max(bounds.min.floor(), bounds.max.ceil()).expand(1.0);
+            out.push(Part::Shapes(clip.intersect(bounds), part, size.x > 4096.0 || size.y > 4096.0));
         }
     }
     out

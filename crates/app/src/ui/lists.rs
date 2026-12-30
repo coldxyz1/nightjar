@@ -69,12 +69,14 @@ fn row(app: &mut App, ui: &mut Ui, r: Rect, track: &Track, i: usize, numbers: bo
     let res = ui.interact(r, ui.id().with(("row", i, &track.id)), Sense::click());
     named(&res, WidgetType::Button, &format!("{} – {}", track.title, track.artist));
     let hot = ui.rect_contains_pointer(r) || res.has_focus();
-    let tile = r.shrink2(vec2(0.0, 1.0));
+    let (hover, down) = super::motion::feedback(ui, &res);
+    let tile = r.shrink2(vec2(down, 1.0 + down));
     if current {
-        light::wash(ui, tile, 12.0, accent.gamma_multiply(if hot { 0.21 } else { 0.15 }), IRIS.gamma_multiply(0.08));
+        light::wash(ui, tile, 12.0, accent.gamma_multiply(0.15 + hover * 0.07), accent.gamma_multiply(0.08));
         ui.painter().rect_stroke(tile, 12, egui::Stroke::new(1.0f32, accent.gamma_multiply(0.24)), egui::StrokeKind::Inside);
     } else {
-        ui.painter().rect_filled(tile, 12, if hot { white(0.085) } else { night(0.18) });
+        let base = if super::motion::plain(ui) { egui::Color32::from_rgb(28, 31, 57) } else { night(0.18) };
+        ui.painter().rect_filled(tile, 12, base.lerp_to_gamma(if super::motion::plain(ui) { egui::Color32::from_rgb(59, 62, 88) } else { accent.gamma_multiply(0.15) }, hover));
     }
     let y = r.center().y;
     let mut x = r.left() + 12.0;
@@ -205,7 +207,22 @@ pub fn shelf_by(app: &mut App, ui: &mut Ui, salt: &str, count: usize, get: impl 
             if next.color(if offset < end { TEXT } else { white(0.38) }).at(ui, right).clicked() { offset += step; }
         });
     }
-    child(ui, area, ("shelf", salt), |ui| {
+    let goal = id.with("destination");
+    let old = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0).clamp(0.0, end);
+    if (offset - old).abs() > 0.1 {
+        ui.data_mut(|d| d.insert_temp(goal, offset.clamp(0.0, end)));
+    }
+    if let Some(target) = ui.data(|d| d.get_temp::<f32>(goal)) {
+        let dt = ui.input(|i| i.stable_dt.min(0.05));
+        let target = target.clamp(0.0, end);
+        offset = target + (old - target) * (-22.0 * dt).exp();
+        if super::motion::still(ui) || (target - offset).abs() < 0.5 {
+            offset = target;
+            ui.data_mut(|d| d.remove::<f32>(goal));
+        } else { ui.ctx().request_repaint(); }
+    }
+    child(ui, area.expand2(vec2(0.0, 4.0)), ("shelf", salt), |ui| {
+        ui.add_space(4.0);
         let scroller = egui::ScrollArea::horizontal().id_salt(salt)
             .horizontal_scroll_offset(offset.clamp(0.0, end))
             .auto_shrink(false)
@@ -267,9 +284,12 @@ fn card(app: &mut App, ui: &mut Ui, r: Rect, c: &Collection, res: &egui::Respons
     app.fonts.cover(&ui.ctx().clone(), &c.title);
     let round = c.kind == CollectionKind::Artist;
     let hot = ui.rect_contains_pointer(r) || res.has_focus();
-    let tint = c.art.as_ref().and_then(|a| app.covers.mood(a)).map_or(IRIS, |m| m.accent.c32());
+    let (r, lift) = super::motion::rise(ui, res, r);
+    let tint = if super::motion::cover_colours(ui) {
+        c.art.as_ref().and_then(|a| app.covers.mood(a)).unwrap_or(app.mood)
+    } else { app.mood }.accent.c32();
     glass(ui, r, 17, night(0.29));
-    light::wash(ui, r, 17.0, tint.gamma_multiply(if hot { 0.23 } else { 0.10 }), white(if hot { 0.11 } else { 0.02 }));
+    light::wash(ui, r, 17.0, tint.gamma_multiply(0.11 + 0.13 * lift), white(0.02 + 0.07 * lift));
     let pic = Rect::from_min_size(r.min + vec2(7.0, 7.0), vec2(r.width() - 14.0, r.width() - 14.0));
     let id = c.art.as_ref().and_then(|a| app.covers.get(ui.ctx(), a, r.width()));
     picture(ui, pic, if round { r.width() / 2.0 } else { 11.0 }, id, icons::MUSIC_NOTES);
@@ -291,4 +311,48 @@ fn card(app: &mut App, ui: &mut Ui, r: Rect, c: &Collection, res: &egui::Respons
     ui.painter().text(b, Align2::CENTER_CENTER, icons::fill::PLAY, icon_fill(18.0), INK);
     focus_ring(ui, &hit, 21);
     hit.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
+
+/// Home pairs a personal chart with the week's independent releases. Only
+/// the eight visible entries of either chart belong to the playback list.
+pub fn highlights(app: &mut App, ui: &mut Ui) {
+    let counts = [app.spotify.top.ready(), app.audius.ready()].map(|list| list.map_or(0, |v| v.len().min(8)));
+    let both = counts.iter().all(|n| *n > 0) && ui.available_width() >= 930.0;
+    let width = if both { (ui.available_width() - 14.0) * 0.5 } else { ui.available_width() };
+    let height = |n: usize| 97.0 + n as f32 * ROW;
+    let mut origin: Option<egui::Pos2> = None;
+    for (i, n) in counts.into_iter().enumerate() {
+        if n == 0 { continue; }
+        let start = if let Some(p) = origin { p + vec2(width + 14.0, 0.0) } else {
+            ui.add_space(20.0);
+            let h = height(if both { counts[0].max(counts[1]) } else { n });
+            let outer = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover()).0;
+            if both { origin = Some(outer.min); }
+            outer.min
+        };
+        let r = Rect::from_min_size(start, vec2(width, height(n)));
+        if !ui.is_rect_visible(r) { continue; }
+        let (songs, heading, caption, texture, source) = if i == 0 {
+            (app.spotify.top.ready(), t("On repeat", "Sokat hallgatod"), t("Your top songs on Spotify", "Kedvenceid a Spotify-on"), "embers", None)
+        } else {
+            (app.audius.ready(), t("This week on Audius", "A héten az Audiuson"), t("Popular tracks", "Népszerű dalok"), "curtain", Some(String::from("audius")))
+        };
+        let Some(songs) = songs else { continue };
+        let songs = songs[..n].to_vec();
+        glass(ui, r, 20, night(0.43));
+        let header = Rect::from_min_size(r.min, vec2(r.width(), 82.0));
+        light::plate(app, ui, header, 20, texture, 0.52);
+        light::wash(ui, header, 20.0, night(0.67), night(0.16));
+        text(ui, r.min + vec2(22.0, 30.0), Align2::LEFT_CENTER, heading, bold(21.0), TEXT, width - 94.0);
+        text(ui, r.min + vec2(22.0, 55.0), Align2::LEFT_CENTER, caption, body(13.0), SOFT, width - 94.0);
+        let inner = Rect::from_min_max(r.min + vec2(8.0, 88.0), r.max - vec2(8.0, 9.0));
+        child(ui, r, ("home chart", i), |ui| {
+            let b = IconButton::new(icons::fill::PLAY, t("Play chart", "Lista lejátszása")).fill().color(app.mood.accent.c32());
+            let center = header.right_center() - vec2(39.0, 0.0);
+            ui.painter().circle_filled(center, 20.0, night(0.62));
+            if b.at(ui, center).clicked() { app.play(songs.clone(), 0, source.clone()); }
+            child(ui, inner, "ranked", |ui| rows(app, ui, Rows { tracks: &songs, from: source, numbers: true, covers: true }));
+        });
+    }
 }

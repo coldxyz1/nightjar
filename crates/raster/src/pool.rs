@@ -54,17 +54,18 @@ impl Pool {
         self.threads.len()
     }
 
-    /// Runs `work` on every thread and on this one, and returns when all of them are done.
+    /// Runs `work` on this thread and on every other that wakes up before this one is through with
+    /// it. Returns when all that began are done, so one that's slow to wake holds nothing up.
     pub fn run(&self, work: &(dyn Fn() + Sync)) {
         /// Waits for the others even if `work` panics here.
         struct Wait<'a>(&'a Shared);
         impl Drop for Wait<'_> {
             fn drop(&mut self) {
                 let mut s = self.0.lock();
+                s.work = None;
                 while s.busy > 0 {
                     s = self.0.done.wait(s).unwrap_or_else(PoisonError::into_inner);
                 }
-                s.work = None;
             }
         }
         // SAFETY: this only forgets how long `work` lives. The threads use it between here and the
@@ -74,7 +75,6 @@ impl Pool {
             let mut s = self.shared.lock();
             s.work = Some(forgotten);
             s.round += 1;
-            s.busy = self.threads.len();
             self.shared.start.notify_all();
         }
         let wait = Wait(&self.shared);
@@ -98,6 +98,7 @@ fn help(shared: &Shared) {
                 match s.work {
                     Some(w) if s.round != seen => {
                         seen = s.round;
+                        s.busy += 1;
                         break w;
                     }
                     _ => s = shared.start.wait(s).unwrap_or_else(PoisonError::into_inner),
@@ -131,14 +132,18 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
-    fn everyone_works_every_time() {
+    fn all_that_began_are_done_every_time() {
         let pool = Pool::new(3);
         for _ in 0..2000 {
-            let n = AtomicUsize::new(0);
+            let (began, ended) = (AtomicUsize::new(0), AtomicUsize::new(0));
             pool.run(&|| {
-                n.fetch_add(1, Ordering::Relaxed);
+                began.fetch_add(1, Ordering::SeqCst);
+                std::hint::black_box((0..500).sum::<u32>());
+                ended.fetch_add(1, Ordering::SeqCst);
             });
-            assert_eq!(n.into_inner(), 4);
+            let ended = ended.into_inner();
+            assert_eq!(began.into_inner(), ended);
+            assert!((1..=4).contains(&ended));
         }
     }
 
@@ -146,7 +151,14 @@ mod tests {
     fn a_panic_is_passed_on_and_the_pool_survives() {
         let pool = Pool::new(2);
         let me = std::thread::current().id();
-        let r = catch_unwind(AssertUnwindSafe(|| pool.run(&|| assert_eq!(std::thread::current().id(), me))));
+        let r = catch_unwind(AssertUnwindSafe(|| pool.run(&|| {
+            if std::thread::current().id() == me {
+                // The others get the time to begin.
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            } else {
+                panic!("on purpose");
+            }
+        })));
         assert!(r.is_err());
         pool.run(&|| ());
     }

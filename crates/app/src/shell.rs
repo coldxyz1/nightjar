@@ -6,7 +6,7 @@
 
 use crate::backdrop::Backdrop;
 use egui::{ClippedPrimitive, Context, Pos2, Rect, Vec2, epaint::Primitive};
-use nj_raster::{Cut, Raster};
+use nj_raster::{Cut, Fade, Raster};
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -63,8 +63,12 @@ struct Under {
     idle: u32,
 }
 
-/// All of `Under` together, in pixels: 2.4 MB.
+/// All that are kept for long together, in pixels: 2.4 MB.
 const UNDER_MAX: usize = 600_000;
+
+/// A larger one is worth it for the fifth of a second in which a page changes, and is dropped at once
+/// afterwards.
+const UNDER_BRIEFLY: usize = 4_000_000;
 
 impl Painter {
     pub fn new() -> Self {
@@ -113,6 +117,15 @@ impl Painter {
 
         let t2 = clock.elapsed();
         self.raster.set_textures(&out.textures_delta);
+        if self.before.len() != jobs.len() {
+            self.under.clear();
+        }
+        // Text that got longer moves the place in the list that `upto` stands for.
+        let moved = |c: &Cut| match (self.before.get(c.job).map(|j| &j.primitive), jobs.get(c.job).map(|j| &j.primitive)) {
+            (Some(Primitive::Mesh(a)), Some(Primitive::Mesh(b))) => c.vertex > 0 && (a.vertices.len() != b.vertices.len() || a.indices.len() != b.indices.len()),
+            _ => false,
+        };
+        self.under.retain(|u| !moved(&u.upto));
         self.under.retain(|u| !dirty.iter().any(|(r, first)| *first < u.upto && r.intersects(u.area)));
         for (r, first) in &dirty {
             self.area(pixels, size, backdrop, *r, *first, &jobs, ppp);
@@ -120,7 +133,7 @@ impl Painter {
         // Some things move only now and then, like the arm of the record player.
         self.under.retain_mut(|u| {
             u.idle = if std::mem::take(&mut u.used) { 0 } else { u.idle + 1 };
-            u.idle < if u.pixels.is_empty() { 40 } else { 90 }
+            u.idle < if u.pixels.is_empty() { 40 } else if u.pixels.len() > UNDER_MAX / 2 { 3 } else { 90 }
         });
         self.raster.free_textures(&out.textures_delta);
         if std::env::var_os("TIMES").is_some() {
@@ -150,7 +163,8 @@ impl Painter {
         u.used = true;
         u.seen += 1;
         if u.pixels.is_empty() {
-            if u.seen < 3 || taken + w * h > UNDER_MAX {
+            let brief = w * h > UNDER_MAX / 2;
+            if u.seen < if brief { 1 } else { 3 } || taken + w * h > if brief { UNDER_BRIEFLY } else { UNDER_MAX } {
                 self.raster.draw(bytemuck::cast_slice_mut(pixels), size[0], r, jobs, Cut::START..Cut::END, ppp, &sky);
                 return;
             }
@@ -179,69 +193,141 @@ impl Painter {
 /// Compares two frames triangle by triangle and returns the areas that differ, each
 /// with where the first change in it is.
 fn damage(old: &[ClippedPrimitive], new: &[ClippedPrimitive], ppp: f32, whole: Rect) -> Vec<(Rect, Cut)> {
-    if old.len() != new.len() {
-        return vec![(whole, Cut::START)];
+    let mut found = Found { list: Vec::new(), open: None, from: None, ppp, whole };
+    // What's between the marks of a fading area is only ever drawn with both of them.
+    let mut mark = None;
+    let marks: Vec<Option<usize>> = new
+        .iter()
+        .enumerate()
+        .map(|(i, j)| match Fade::of(&j.primitive) {
+            Some((_, f)) if f.start => {
+                mark = Some(i);
+                mark
+            }
+            Some(_) => mark.take(),
+            None => mark,
+        })
+        .collect();
+    // Something that appears or goes is in the middle, between batches that stay.
+    let alike = |a: &ClippedPrimitive, b: &ClippedPrimitive| match (&a.primitive, &b.primitive) {
+        (Primitive::Mesh(x), Primitive::Mesh(y)) => x.texture_id == y.texture_id && a.clip_rect == b.clip_rect,
+        (Primitive::Callback(_), Primitive::Callback(_)) => a.clip_rect == b.clip_rect && Fade::of(&a.primitive).is_some_and(|(_, f)| Fade::of(&b.primitive).is_some_and(|(_, g)| f.start == g.start)),
+        _ => false,
+    };
+    let head = if old.len() == new.len() { new.len() } else { old.iter().zip(new).take_while(|(a, b)| alike(a, b)).count() };
+    let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| alike(a, b)).count();
+    for (list, clip_from) in [(old, old.len() - tail), (new, new.len() - tail)] {
+        for job in &list[head..clip_from] {
+            let r = match &job.primitive {
+                Primitive::Mesh(m) => m.calc_bounds(),
+                Primitive::Callback(c) => c.rect,
+            };
+            found.add(r.intersect(job.clip_rect), Cut::START);
+            found.close();
+        }
     }
-    let mut found: Vec<(Rect, Cut)> = Vec::new();
-    for (at, (a, b)) in old.iter().zip(new).enumerate() {
+    let pairs = (0..head).map(|i| (i, i)).chain((0..tail).rev().map(|k| (old.len() - 1 - k, new.len() - 1 - k)));
+    for (i, at) in pairs {
+        let (a, b) = (&old[i], &new[at]);
+        found.from = marks[at];
+        if let (Some(f), Some(g)) = (Fade::of(&a.primitive), Fade::of(&b.primitive)) {
+            if f != g {
+                found.add(f.0.union(g.0).intersect(b.clip_rect), Cut { job: at, vertex: 0 });
+                found.close();
+            }
+            continue;
+        }
         let (Primitive::Mesh(ma), Primitive::Mesh(mb)) = (&a.primitive, &b.primitive) else {
             return vec![(whole, Cut::START)];
         };
-        let mut add = |r: Rect, clip: Rect, vertex: usize| {
-            let r = r.intersect(clip);
-            if r.is_positive() {
-                push(&mut found, steady((r * ppp).expand(1.5)).intersect(whole), Cut { job: at, vertex });
-            }
-        };
-        if ma.texture_id != mb.texture_id || a.clip_rect != b.clip_rect {
-            add(ma.calc_bounds(), a.clip_rect, 0);
-            add(mb.calc_bounds(), b.clip_rect, 0);
+        if !alike(a, b) {
+            found.add(ma.calc_bounds().intersect(a.clip_rect), Cut { job: at, vertex: 0 });
+            found.add(mb.calc_bounds().intersect(b.clip_rect), Cut { job: at, vertex: 0 });
+            found.close();
             continue;
         }
         // Text that got longer shifts everything after it, so match the end from the back.
         let (na, nb) = (ma.vertices.len(), mb.vertices.len());
         let same = |x: &egui::epaint::Vertex, y: &egui::epaint::Vertex| x.pos == y.pos && x.uv == y.uv && x.color == y.color;
-        if na == nb {
-            let mut run: Option<Rect> = None;
-            let (mut start, mut last) = (0, 0);
-            for (i, (x, y)) in ma.vertices.iter().zip(&mb.vertices).enumerate() {
-                if same(x, y) {
-                    continue;
-                }
-                // Neighbours in the list are neighbours on screen: close a run after a gap.
-                if run.is_some() && i - last > 24 {
-                    add(run.take().unwrap(), b.clip_rect, start);
-                }
-                if run.is_none() {
-                    start = i;
-                }
-                let mut r = run.unwrap_or(Rect::NOTHING);
-                // The rest of the shape is within a few vertices on both sides.
-                for v in ma.vertices[i.saturating_sub(8)..(i + 9).min(na)].iter().chain(&mb.vertices[i.saturating_sub(8)..(i + 9).min(nb)]) {
-                    if v.pos.distance(x.pos.min(y.pos)) < 400.0 {
-                        r.extend_with(v.pos);
+        if na == nb && ma.indices == mb.indices {
+            let changed: Vec<bool> = ma.vertices.iter().zip(&mb.vertices).map(|(x, y)| !same(x, y)).collect();
+            if changed.contains(&true) {
+                touched(mb, &changed, &mut |t, vertex| {
+                    let mut r = Rect::NOTHING;
+                    for i in t {
+                        r.extend_with(ma.vertices[i as usize].pos);
+                        r.extend_with(mb.vertices[i as usize].pos);
                     }
-                }
-                r.extend_with(x.pos);
-                r.extend_with(y.pos);
-                run = Some(r);
-                last = i;
-            }
-            if let Some(r) = run {
-                add(r, b.clip_rect, start);
+                    found.add(r.intersect(b.clip_rect), Cut { job: at, vertex });
+                });
             }
         } else {
             let head = ma.vertices.iter().zip(&mb.vertices).take_while(|(x, y)| same(x, y)).count();
             let tail = ma.vertices[head..].iter().rev().zip(mb.vertices[head..].iter().rev()).take_while(|(x, y)| same(x, y)).count();
-            let mut r = Rect::NOTHING;
-            for v in ma.vertices[head.saturating_sub(4)..(na - tail + 4).min(na)].iter().chain(&mb.vertices[head.saturating_sub(4)..(nb - tail + 4).min(nb)]) {
-                r.extend_with(v.pos);
+            for m in [ma, mb] {
+                let changed: Vec<bool> = (0..m.vertices.len()).map(|i| i >= head && i < m.vertices.len() - tail).collect();
+                touched(m, &changed, &mut |t, _| {
+                    found.add(Rect::from_points(&t.map(|i| m.vertices[i as usize].pos)).intersect(b.clip_rect), Cut { job: at, vertex: head });
+                });
             }
-            add(r, b.clip_rect, head);
+        }
+        found.close();
+    }
+    let area: f32 = found.list.iter().map(|(r, _)| r.area()).sum();
+    if area > whole.area() * 0.7 {
+        let first = found.list.iter().map(|(_, k)| *k).min().unwrap_or(Cut::START);
+        return vec![(whole, first)];
+    }
+    found.list
+}
+
+/// Gathers changed triangles into areas. Those of one shape come one after another, so they're
+/// joined first, before the shape is compared with the other areas.
+struct Found {
+    list: Vec<(Rect, Cut)>,
+    open: Option<(Rect, Cut)>,
+    /// Nothing starts later than this shape.
+    from: Option<usize>,
+    ppp: f32,
+    whole: Rect,
+}
+
+impl Found {
+    /// `r` is in points.
+    fn add(&mut self, r: Rect, first: Cut) {
+        let first = self.from.map_or(first, |job| first.min(Cut { job, vertex: 0 }));
+        if !(r.width() >= 0.0 && r.height() >= 0.0) {
+            return;
+        }
+        if let Some((o, k)) = &mut self.open {
+            let u = o.union(r);
+            if u.area() <= (o.area() + r.area()) * 1.25 + 600.0 || o.intersects(r) {
+                *o = u;
+                *k = first.min(*k);
+                return;
+            }
+        }
+        self.close();
+        self.open = Some((r, first));
+    }
+
+    fn close(&mut self) {
+        if let Some((r, first)) = self.open.take() {
+            let r = steady((r * self.ppp).expand(1.5)).intersect(self.whole);
+            if r.is_positive() {
+                push(&mut self.list, r, first);
+            }
         }
     }
-    let area: f32 = found.iter().map(|(r, _)| r.area()).sum();
-    if area > whole.area() * 0.7 { vec![(whole, Cut::START)] } else { found }
+}
+
+/// Calls `each` with every triangle that has a changed corner, and the first such corner in it.
+fn touched(m: &egui::Mesh, changed: &[bool], each: &mut dyn FnMut([u32; 3], usize)) {
+    for t in m.indices.as_chunks::<3>().0 {
+        if let Some(first) = t.iter().map(|i| *i as usize).filter(|i| changed[*i]).min() {
+            each(*t, first);
+        }
+    }
 }
 
 /// Larger areas grow to round numbers, so that they stay the same while something in them moves.
@@ -257,7 +343,7 @@ fn push(list: &mut Vec<(Rect, Cut)>, r: Rect, mut first: Cut) {
     let mut r = Rect::from_min_max(r.min.floor(), r.max.ceil());
     while let Some(i) = list.iter().position(|(o, _)| {
         let u = o.union(r);
-        o.intersects(r) || u.area() < (o.area() + r.area()) * 1.25 || list.len() > 12
+        o.intersects(r) || u.area() < (o.area() + r.area()) * 1.25 || list.len() > 32
     }) {
         let (o, k) = list.swap_remove(i);
         r = r.union(o);
@@ -646,6 +732,7 @@ mod tests {
         let mut painter = Painter::new();
         let mut kept = vec![0u32; size[0] * size[1]];
         let mut partial = 0;
+        let mut turned = false;
         for i in 0..120 {
             match i {
                 30 => app.go(Page::Lyrics),
@@ -658,9 +745,7 @@ mod tests {
                 _ => {}
             }
             app.player.seek(47_000 + i * 170);
-            if i == 119 {
-                assert!(painter.under.iter().any(|u| !u.pixels.is_empty()), "the label turns over a kept picture");
-            }
+            turned |= i > 95 && painter.under.iter().any(|u| !u.pixels.is_empty());
             let mouse = egui::pos2(300.0 + (i * 37 % 700) as f32, 90.0 + (i * 53 % 600) as f32);
             let input = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(size[0] as f32, size[1] as f32))),
@@ -679,12 +764,13 @@ mod tests {
             let all = Rect::from_min_size(Pos2::ZERO, vec2(size[0] as f32, size[1] as f32));
             let sky = |rows: &mut [[u8; 4]], first| app.backdrop.fill(bytemuck::cast_slice_mut(rows), first, size, &all);
             painter.raster.draw(bytemuck::cast_slice_mut(&mut whole), size[0], all, &painter.before, Cut::START..Cut::END, ppp, &sky);
-            // Slanted edges round a little differently when they're cut elsewhere: a few pixels, by
-            // too little to see.
+            // Small text and stars round a little differently when they're cut elsewhere: a few
+            // pixels at their edges, by too little to see.
             let wrong: Vec<usize> = (0..whole.len()).filter(|k| (0..3).any(|c| ((whole[*k] >> (c * 8)) as u8).abs_diff((kept[*k] >> (c * 8)) as u8) > 10)).collect();
             assert!(wrong.len() < 12, "frame {i}: {} pixels differ, first at {},{}; drawn {dirty:?}", wrong.len(), wrong[0] % size[0], wrong[0] / size[0]);
             std::thread::sleep(Duration::from_millis(4));
         }
+        assert!(turned, "the label turns over a kept picture");
         assert!(partial > 40, "only {partial} of 90 frames were partial");
     }
 }

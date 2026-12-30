@@ -21,9 +21,9 @@ pub fn draw(app: &mut App, ui: &mut Ui, area: Rect) {
         Page::Open(c) => open(app, ui, area, &c),
         Page::Search => search(app, ui, area),
         Page::Settings => settings::draw(app, ui, area),
-        Page::Year(_) => {}
+        Page::Year(y) => super::year::draw(app, ui, area, y),
         Page::Lyrics => {
-            empty(ui, area, icons::MICROPHONE_STAGE, t("Nothing is playing", "Nem szól semmi"),
+            empty(&mut app.covers, ui, area, icons::MICROPHONE_STAGE, t("Nothing is playing", "Nem szól semmi"),
                 t("Start a song to see its words here.", "Indíts el egy számot a dalszöveghez."), None);
         }
     }
@@ -31,13 +31,16 @@ pub fn draw(app: &mut App, ui: &mut Ui, area: Rect) {
 
 pub(super) fn scroll(ui: &mut Ui, area: Rect, salt: impl std::hash::Hash, add: impl FnOnce(&mut Ui)) {
     child(ui, area, &salt, |ui| {
-        egui::ScrollArea::vertical().id_salt(&salt).auto_shrink(false).show(ui, |ui| {
+        let fade = super::motion::fade_from(ui);
+        let view = egui::ScrollArea::vertical().id_salt(&salt).auto_shrink(false).show(ui, |ui| {
             // Space for the scroll bar, so that it doesn't cover the lengths of the songs.
             ui.set_width(area.width() - if ui.ctx().content_rect().width() < 1050.0 { 10.0 } else { 16.0 });
             ui.spacing_mut().item_spacing.y = 0.0;
             add(ui);
             ui.add_space(12.0);
         });
+        let y = view.state.offset.y;
+        super::motion::fade_edges(ui, fade, area, y, view.content_size.y - area.height() - y);
     });
 }
 
@@ -101,6 +104,7 @@ fn home(app: &mut App, ui: &mut Ui, area: Rect) {
         head(ui, t("Your playlists", "Lejátszási listáid"));
         lists::shelf_by(app, ui, "playlists", count, |a, i| a.spotify.playlists.ready().unwrap()[i].clone());
     }
+    super::year::banner(app, ui);
     if let Some(count) = app.spotify.albums.ready().map(Vec::len).filter(|n| *n > 0) {
         head(ui, t("Your albums", "Albumaid"));
         lists::shelf_by(app, ui, "albums", count, |a, i| a.spotify.albums.ready().unwrap()[i].clone());
@@ -110,10 +114,7 @@ fn home(app: &mut App, ui: &mut Ui, area: Rect) {
         head(ui, t("Albums on this computer", "Albumok ezen a gépen"));
         lists::shelf_by(app, ui, "local albums", local.len(), |a, i| lists::album_at(a, local[i]));
     }
-    if let Some(l) = app.spotify.top.ready().filter(|l| !l.is_empty()).cloned() {
-        head(ui, t("What you play most on Spotify", "Amit a legtöbbet hallgatsz Spotify-on"));
-        rows(app, ui, Rows { tracks: &l[..l.len().min(8)], from: None, numbers: false, covers: true });
-    }
+    lists::highlights(app, ui);
     let issues = [&app.spotify.playlists, &app.spotify.albums].into_iter().find_map(|s| {
         if let Load::Failed(why) = s { Some(why.clone()) } else { None }
     }).or_else(|| [&app.spotify.top, &app.spotify.recent].into_iter().find_map(|s| {
@@ -126,13 +127,12 @@ fn home(app: &mut App, ui: &mut Ui, area: Rect) {
     {
         waiting(ui);
     }
-    head(ui, t("Popular on Audius this week", "Népszerű az Audiuson a héten"));
-    match app.audius.clone() {
+    match &app.audius {
         Load::Ready(l) if l.is_empty() => message(ui, t("No songs this week.", "Ezen a héten nincs találat.")),
-        Load::Ready(l) => rows(app, ui, Rows { tracks: &l[..l.len().min(8)], from: Some("audius".into()), numbers: false, covers: true }),
+        Load::Ready(_) => {}
         Load::Loading => waiting(ui),
         Load::Failed(why) => {
-            if failed(ui, &why) {
+            if failed(ui, why) {
                 app.load_audius();
             }
         }
@@ -155,9 +155,12 @@ fn tiles(app: &mut App, ui: &mut Ui, list: &[Track]) {
         let res = ui.interact(r, ui.id().with(("tile", i)), Sense::click());
         named(&res, WidgetType::Button, &track.title);
         if !ui.is_rect_visible(r) { continue; }
-        let tint = track.art.as_ref().and_then(|a| app.covers.mood(a)).map_or(IRIS, |m| m.accent.c32());
+        let (r, lift) = super::motion::rise(ui, &res, r);
+        let tint = if super::motion::cover_colours(ui) {
+            track.art.as_ref().and_then(|a| app.covers.mood(a)).unwrap_or(app.mood)
+        } else { app.mood }.accent.c32();
         glass(ui, r, 14, night(0.26));
-        light::wash(ui, r, 14.0, tint.gamma_multiply(if res.hovered() { 0.23 } else { 0.13 }), white(if res.hovered() { 0.14 } else { 0.05 }));
+        light::wash(ui, r, 14.0, tint.gamma_multiply(0.17 + lift * 0.11), white(0.045 + lift * 0.06));
         let pic = Rect::from_min_size(r.min + vec2(7.0, 7.0), vec2(46.0, 46.0));
         let id = track.art.as_ref().and_then(|a| app.covers.get(ui.ctx(), a, 46.0));
         picture(ui, pic, 9.0, id, if track.source == Source::Radio { icons::RADIO } else { icons::MUSIC_NOTES });
@@ -184,8 +187,8 @@ fn title(app: &App, ui: &mut Ui, name: &str, under: &str, count: usize) -> Optio
         Page::Liked => (icons::HEART, ROSE),
         Page::Radio => (icons::RADIO, ICE),
         Page::Files => (icons::FOLDER, app.mood.accent.c32()),
-        Page::Queue => (icons::QUEUE, IRIS),
-        _ => (icons::GLOBE_SIMPLE, IRIS),
+        Page::Queue => (icons::QUEUE, app.mood.accent.c32()),
+        _ => (icons::GLOBE_SIMPLE, app.mood.accent.c32()),
     };
     glass(ui, r, 20, night(0.33));
     light::wash(ui, r, 20.0, color.gamma_multiply(0.13), white(0.0));
@@ -314,7 +317,7 @@ pub fn plain(s: &str) -> String {
 fn liked(app: &mut App, ui: &mut Ui, area: Rect) {
     let total = app.settings.liked.len() + app.spotify.liked_total.unwrap_or(0).max(app.spotify.liked.len() as u32) as usize;
     if total == 0 && !app.spotify.liked_loading && app.spotify.liked_error.is_none() {
-        empty(ui, area, icons::HEART, t("No liked songs yet", "Még nincs kedvelt szám"), t("Press the heart next to any song to keep it here.", "Nyomd meg a szívet egy szám mellett, és ide kerül."), None);
+        empty(&mut app.covers, ui, area, icons::HEART, t("No liked songs yet", "Még nincs kedvelt szám"), t("Press the heart next to any song to keep it here.", "Nyomd meg a szívet egy szám mellett, és ide kerül."), None);
         return;
     }
     let more = app.spotify.liked_total.is_none_or(|t| (app.spotify.liked.len() as u32) < t) && app.spotify.client.is_some();
@@ -341,7 +344,7 @@ fn files(app: &mut App, ui: &mut Ui, area: Rect) {
     if app.files.is_empty() {
         if app.scanning.is_some() {
             scroll(ui, area, "files", waiting);
-        } else if empty(ui, area, icons::FOLDER, t("No music found yet", "Még nem találtam zenét"), t("Choose the folders where you keep your songs.", "Válaszd ki a mappákat, ahol a zenéidet tartod."), Some((t("Add a folder", "Mappa hozzáadása"), app.mood.accent.c32()))) {
+        } else if empty(&mut app.covers, ui, area, icons::FOLDER, t("No music found yet", "Még nem találtam zenét"), t("Choose the folders where you keep your songs.", "Válaszd ki a mappákat, ahol a zenéidet tartod."), Some((t("Add a folder", "Mappa hozzáadása"), app.mood.accent.c32()))) {
             settings::pick_folder(app);
         }
         return;
@@ -385,7 +388,7 @@ fn queue(app: &mut App, ui: &mut Ui, area: Rect) {
     let next = app.player.upcoming();
     if next.is_empty() {
         let hint = t("Right-click a song and choose “Add to the queue”.", "Kattints jobb gombbal egy számra, és válaszd a „Hozzáadás a sorhoz” lehetőséget.");
-        empty(ui, area, icons::QUEUE, t("Nothing is up next", "Nincs következő szám"), hint, None);
+        empty(&mut app.covers, ui, area, icons::QUEUE, t("Nothing is up next", "Nincs következő szám"), hint, None);
         return;
     }
     scroll(ui, area, "queue", |ui| {
@@ -442,8 +445,11 @@ fn open(app: &mut App, ui: &mut Ui, area: Rect, c: &Collection) {
         let pic = Rect::from_min_size(r.min + vec2(20.0, 20.0), vec2(side, side));
         let radius = if artist { side * 0.5 } else { 14.0 };
         let id = c.art.as_ref().and_then(|a| app.covers.get(ui.ctx(), a, side));
-        let tint = c.art.as_ref().and_then(|a| app.covers.mood(a)).unwrap_or(app.mood).accent.c32();
+        let tint = if app.settings.theme.hue.is_some() { app.mood } else {
+            c.art.as_ref().and_then(|a| app.covers.mood(a)).unwrap_or(app.mood)
+        }.accent.c32();
         light::mist(app, ui, r, 22, c.art.as_ref(), 0.42);
+        light::plate(app, ui, r, 22, "embers", 0.49);
         light::wash(ui, r, 22.0, night(0.37), night(0.71));
         let sky = Rect::from_min_max(pos2(r.right() - r.width() * 0.36, r.top() + 28.0), r.max - vec2(4.0, 24.0));
         light::flight(ui, sky, tint, None);
@@ -504,7 +510,7 @@ fn open(app: &mut App, ui: &mut Ui, area: Rect, c: &Collection) {
 fn search(app: &mut App, ui: &mut Ui, area: Rect) {
     let q = plain(&app.search.text);
     if q.is_empty() {
-        empty(ui, area, icons::MAGNIFYING_GLASS, t("Search everything at once", "Keress mindenhol egyszerre"), t("Your files, Spotify, Audius and radio stations.", "A fájljaid, a Spotify, az Audius és a rádióadók."), None);
+        empty(&mut app.covers, ui, area, icons::MAGNIFYING_GLASS, t("Search everything at once", "Keress mindenhol egyszerre"), t("Your files, Spotify, Audius and radio stations.", "A fájljaid, a Spotify, az Audius és a rádióadók."), None);
         return;
     }
     let mine: Vec<Track> = app.files.iter().filter(|t| matches(t, &q)).take(6).cloned().collect();
@@ -567,7 +573,7 @@ fn search(app: &mut App, ui: &mut Ui, area: Rect) {
             waiting(ui);
         } else if !any && !problem {
             let r = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 300.0));
-            empty(ui, r, icons::MAGNIFYING_GLASS, t("Nothing found", "Nincs találat"), t("Check the spelling, or try fewer words.", "Ellenőrizd az írásmódot, vagy próbáld kevesebb szóval."), None);
+            empty(&mut app.covers, ui, r, icons::MAGNIFYING_GLASS, t("Nothing found", "Nincs találat"), t("Check the spelling, or try fewer words.", "Ellenőrizd az írásmódot, vagy próbáld kevesebb szóval."), None);
         }
     });
 }

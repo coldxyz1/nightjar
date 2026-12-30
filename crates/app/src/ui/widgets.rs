@@ -29,6 +29,11 @@ pub fn text_width(ui: &Ui, s: &str, font: FontId) -> f32 {
 /// A pane of dark glass: see-through, with light caught on its upper edge.
 pub fn glass(ui: &Ui, r: Rect, radius: u8, fill: Color32) {
     let p = ui.painter();
+    if super::motion::plain(ui) {
+        p.rect_filled(r, radius, Color32::from_rgb(28, 31, 57).lerp_to_gamma(Color32::from_rgb(49, 50, 80), if fill.r() > 15 { 0.85 } else { 0.2 }));
+        p.rect_stroke(r, radius, Stroke::new(1.0f32, white(0.14)), StrokeKind::Inside);
+        return;
+    }
     p.rect_filled(r, radius, fill);
     super::light::wash(ui, r.shrink(0.5), radius as f32, white(0.046), IRIS.gamma_multiply(0.018));
     p.rect_stroke(r.shrink(0.5), radius, Stroke::new(1.0f32, white(0.13)), StrokeKind::Middle);
@@ -106,9 +111,11 @@ impl<'a> IconButton<'a> {
         let id = ui.id().with(("icon", self.name, self.icon));
         let mut res = ui.interact(r, id, Sense::click());
         named(&res, WidgetType::Button, self.name);
-        let color = if res.hovered() && self.color == SOFT { TEXT } else { self.color };
-        if res.hovered() {
-            ui.painter().circle_filled(center, r.width() / 2.0, white(0.09));
+        let (hot, down) = super::motion::feedback(ui, &res);
+        let color = self.color.lerp_to_gamma(TEXT, hot * 0.55);
+        let center = center + vec2(0.0, down * 1.5 - hot);
+        if hot + down > 0.0 {
+            ui.painter().circle_filled(center, r.width() * (0.50 - down * 0.06), white(0.11 * hot + 0.09 * down));
         }
         let size = self.size.round();
         let font = if self.fill { icon_fill(size) } else { icon(size) };
@@ -126,14 +133,16 @@ pub fn pill(ui: &mut Ui, min: Pos2, label: &str, on: Option<Color32>, height: f3
     let r = Rect::from_min_size(min, vec2(w, height));
     let res = ui.interact(r, ui.id().with(("pill", label)), Sense::click());
     named(&res, WidgetType::Button, label);
+    let (hot, down) = super::motion::feedback(ui, &res);
+    let r = r.translate(vec2(0.0, down * 1.5 - hot)).shrink(down * 1.2);
     let radius = (height / 2.0) as u8;
     if let Some(c) = on {
-        let start = c.lerp_to_gamma(TEXT, if res.hovered() { 0.68 } else { 0.36 });
+        let start = c.lerp_to_gamma(TEXT, 0.33 + 0.38 * hot);
         let end = c.lerp_to_gamma(IRIS, 0.46);
         super::light::wash(ui, r, radius as f32, start, if res.hovered() { end.lerp_to_gamma(TEXT, 0.58) } else { end });
         ui.painter().rect_stroke(r, radius, Stroke::new(1.0f32, white(0.32)), StrokeKind::Inside);
     } else {
-        glass(ui, r, radius, if res.hovered() { white(0.13) } else { white(0.035) });
+        glass(ui, r, radius, white(0.045 + 0.10 * hot + 0.08 * down));
     }
     text(ui, r.center(), Align2::CENTER_CENTER, label, font, if on.is_some() { INK } else { TEXT }, w);
     focus_ring(ui, &res, radius);
@@ -177,13 +186,13 @@ pub fn switch(ui: &mut Ui, center: Pos2, name: &str, on: bool, color: Color32) -
     let r = Rect::from_center_size(center, vec2(42.0, 24.0));
     let res = ui.interact(r.expand(6.0), ui.id().with(("switch", name)), Sense::click());
     res.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, on, name));
-    let k = if on { 1.0 } else { 0.0 };
+    let k = super::motion::ease(ui, res.id.with("switch"), if on { 1.0 } else { 0.0 }, 0.18);
     if res.hovered() {
         ui.painter().rect_filled(r.expand(4.0), 16, white(0.10));
     }
     ui.painter().rect_filled(r, 12, white(0.16).lerp_to_gamma(color, k));
     let x = egui::lerp(r.left() + 12.0..=r.right() - 12.0, k);
-    ui.painter().circle_filled(pos2(x, center.y), 8.5, if on { INK } else { TEXT });
+    ui.painter().circle_filled(pos2(x, center.y), 8.5, TEXT.lerp_to_gamma(INK, k));
     focus_ring(ui, &res, 12);
     res.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
@@ -234,16 +243,21 @@ pub fn child<R>(ui: &mut Ui, r: Rect, salt: impl std::hash::Hash, add: impl FnOn
 
 /// Eases a value towards a target, so things glide instead of jumping.
 pub fn glide(ui: &Ui, id: Id, target: f32, seconds: f32) -> f32 {
-    let (now, dt) = ui.input(|i| (i.time, i.stable_dt.min(0.05)));
-    let (mut v, last): (f32, f64) = ui.data(|d| d.get_temp(id)).unwrap_or((target, now));
-    if now - last > 0.4 {
-        // It wasn't on screen. Start where it should be.
-        if (v - target).abs() > 400.0 { v = target; }
-    }
-    v += (target - v) * (1.0 - (-dt / seconds * 4.0).exp());
-    if (v - target).abs() < 0.3 { v = target } else { ui.ctx().request_repaint(); }
-    ui.data_mut(|d| d.insert_temp(id, (v, now)));
-    v
+    let dt = ui.input(|i| i.stable_dt.clamp(0.001, 0.045));
+    let (mut value, mut velocity) = ui.data(|d| d.get_temp::<(f32, f32)>(id)).unwrap_or((target, 0.0));
+    // Exact integration of a critically damped spring, independent of refresh rate.
+    let omega = 7.0 / seconds;
+    let x = value - target;
+    let b = velocity + omega * x;
+    let decay = (-omega * dt).exp();
+    value = target + (x + b * dt) * decay;
+    velocity = (velocity - omega * b * dt) * decay;
+    if super::motion::still(ui) || x.abs() > 560.0 || ((value - target).abs() < 0.2 && velocity.abs() < 6.0) {
+        value = target;
+        velocity = 0.0;
+    } else { ui.ctx().request_repaint(); }
+    ui.data_mut(|d| d.insert_temp(id, (value, velocity)));
+    value
 }
 
 pub fn field_ring(ui: &Ui, r: Rect, radius: u8, res: &Response, label: &str) {
@@ -274,4 +288,52 @@ pub fn keycap(ui: &Ui, center: Pos2, label: &str) {
     ui.painter().rect_filled(r, 6, white(0.055));
     ui.painter().rect_stroke(r, 6, Stroke::new(1.0f32, white(0.12)), StrokeKind::Inside);
     text(ui, center, Align2::CENTER_CENTER, label, body(12.0), SOFT, w);
+}
+
+/// One travelling highlight, stable hit rectangles.
+pub fn segment(ui: &mut Ui, r: Rect, labels: &[&str], selected: usize, salt: &str) -> Option<usize> {
+    let key = ui.id().with(salt);
+    let w = r.width() / labels.len() as f32;
+    let h = r.height();
+    let x = super::motion::ease(ui, key.with("position"), selected as f32, 0.2);
+    glass(ui, r, (h / 2.0) as u8, night(0.45));
+    let tab = |i: f32| Rect::from_min_size(r.min + vec2(i * w, 0.0), vec2(w, h)).shrink(2.5);
+    let tint = super::motion::accent(ui);
+    super::light::wash(ui, tab(x), h * 0.5, TEXT, tint);
+    let mut choice = None;
+    for (i, &label) in labels.iter().enumerate() {
+        let area = tab(i as f32);
+        let res = ui.interact(area, key.with(i), Sense::click());
+        named(&res, WidgetType::Button, label);
+        let (hot, down) = super::motion::feedback(ui, &res);
+        if hot > 0.0 { ui.painter().rect_filled(area.shrink(down), (h * 0.5) as u8, white(hot * 0.10)); }
+        let c = if (x - i as f32).abs() < 0.48 { INK } else { TEXT };
+        text(ui, area.center() + vec2(0.0, down), Align2::CENTER_CENTER, label, bold(13.0), c, w - 9.0);
+        focus_ring(ui, &res, (h * 0.5) as u8);
+        if res.on_hover_cursor(CursorIcon::PointingHand).clicked() { choice = Some(i); }
+    }
+    choice
+}
+
+pub fn picker(ui: &mut Ui, panel: Rect, names: &[&str], selected: usize, columns: usize) -> Option<usize> {
+    let id = ui.id().with(("picker", names.len()));
+    ui.interact(panel, id, Sense::CLICK | Sense::DRAG);
+    shadow(ui, panel, 20, 32, Color32::from_black_alpha(128));
+    glass(ui, panel, 20, night(0.965));
+    let inner = panel.shrink(10.0);
+    let size = vec2(inner.width() / columns as f32, inner.height() / names.len().div_ceil(columns) as f32);
+    let mut picked = None;
+    for (i, &label) in names.iter().enumerate() {
+        let r = Rect::from_min_size(inner.min + size * vec2((i % columns) as f32, (i / columns) as f32), size).shrink(2.0);
+        let res = ui.interact(r, id.with(i), Sense::click());
+        named(&res, WidgetType::Button, label);
+        let (hot, down) = super::motion::feedback(ui, &res);
+        let on = i == selected;
+        let tint = super::motion::accent(ui);
+        ui.painter().rect_filled(r.shrink(down), 12, if on { tint } else { white(0.035 + hot * 0.096) });
+        text(ui, r.center(), Align2::CENTER_CENTER, label, bold(14.0), if on { INK } else { TEXT }, r.width() - 12.0);
+        focus_ring(ui, &res, 12);
+        if res.on_hover_cursor(CursorIcon::PointingHand).clicked() { picked = Some(i); }
+    }
+    picked
 }

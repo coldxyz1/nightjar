@@ -14,8 +14,15 @@ fn line(ui: &mut Ui, h: f32) -> Rect {
 }
 
 pub fn open_category(app: &mut App, ui: &Ui, index: usize) {
-    ui.data_mut(|d| d.insert_temp(Id::new("settings tab"), index));
+    remember(ui, index);
     app.go(Page::Settings);
+}
+
+fn remember(ui: &Ui, index: usize) {
+    ui.data_mut(|d| {
+        d.insert_temp(Id::new("settings tab"), index);
+        d.insert_temp(Id::new("settings page"), index);
+    });
 }
 
 pub fn draw(app: &mut App, ui: &mut Ui, area: Rect) {
@@ -26,27 +33,28 @@ pub fn draw(app: &mut App, ui: &mut Ui, area: Rect) {
         (icons::GLOBE_SIMPLE, t("Language", "Nyelv"), ROSE),
         (icons::SIDEBAR_SIMPLE, t("Keyboard", "Billentyűk"), Color32::from_rgb(255, 197, 138)),
         (icons::MOON, t("About", "Névjegy"), SOFT),
+        (icons::GLOBE_SIMPLE, t("Appearance", "Megjelenés"), app.mood.accent.c32()),
     ];
     let key = Id::new("settings tab");
     let default = if !app.can_play_spotify() || matches!(app.player.soloist_phase(), Some(Phase::NeedsPairing)) { SPOTIFY } else { 0 };
-    let mut tab = ui.data(|d| d.get_temp::<usize>(key)).unwrap_or(default).min(labels.len() - 1);
+    let mut tab = ui.data(|d| d.get_temp::<usize>(Id::new("settings page")).or_else(|| d.get_temp::<usize>(key))).unwrap_or(default).min(labels.len() - 1);
     let margin = ((area.width() - 1040.0) * 0.5).max(0.0);
     let r = area.shrink2(vec2(margin, 0.0));
     let compact = r.width() < 754.0;
     let nav_w = if compact { 56.0 } else { 198.0 };
-    let nav = Rect::from_min_size(r.min + vec2(0.0, 6.0), vec2(nav_w, if compact { 300.0 } else { 354.0 }));
+    let nav = Rect::from_min_size(r.min + vec2(0.0, 6.0), vec2(nav_w, if compact { 328.0 } else { 382.0 }));
     glass(ui, nav, 20, night(0.34));
     if !compact {
         text(ui, nav.min + vec2(18.0, 34.0), Align2::LEFT_CENTER, t("Settings", "Beállítások"), bold(24.0), TEXT, nav_w - 32.0);
     }
     for (i, &(glyph, name, color)) in labels.iter().enumerate() {
-        let y = nav.top() + if compact { 8.0 } else { 62.0 } + i as f32 * 47.0;
+        let y = nav.top() + if compact { 8.0 } else { 62.0 } + i as f32 * 44.0;
         let row = Rect::from_min_size(pos2(nav.left() + 7.0, y), vec2(nav.width() - 14.0, 42.0));
         let res = ui.interact(row, key.with(i), Sense::click());
         named(&res, WidgetType::Button, name);
-        if i == tab || res.hovered() {
-            light::wash(ui, row, 12.0, color.gamma_multiply(if res.hovered() { 0.22 } else { 0.16 }), white(0.05));
-        }
+        let (hot, down) = super::motion::feedback(ui, &res);
+        let selected = super::motion::ease(ui, res.id.with("active"), u8::from(i == tab) as f32, 0.18);
+        light::wash(ui, row.shrink(down), 12.0, color.gamma_multiply(hot * 0.09 + selected * 0.20), white(0.045 * (hot + selected)));
         let c = row.left_center() + vec2(21.0, 0.0);
         ui.painter().rect_filled(Rect::from_center_size(c, vec2(28.0, 28.0)), 9, color.gamma_multiply(0.17));
         ui.painter().text(c, Align2::CENTER_CENTER, glyph, icon(17.0), color);
@@ -60,7 +68,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, area: Rect) {
             tab = i;
         }
     }
-    ui.data_mut(|d| d.insert_temp(key, tab));
+    remember(ui, tab);
     if tab == 4 { app.fonts.cover(ui.ctx(), "←→↑↓"); }
     let pane = Rect::from_min_max(pos2(nav.right() + if compact { 10.0 } else { 20.0 }, nav.top()), r.max);
     pages::scroll(ui, pane, ("settings", tab), |ui| {
@@ -77,6 +85,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, area: Rect) {
             2 => spotify(app, ui),
             3 => language(app, ui),
             4 => shortcuts(ui),
+            6 => super::appearance::draw(app, ui),
             _ => about(app, ui),
         }
     });
@@ -142,10 +151,14 @@ fn shortcuts(ui: &mut Ui) {
 
 fn about(app: &mut App, ui: &mut Ui) {
     let tile = line(ui, 140.0);
-    glass(ui, tile, 20, night(0.34));
+    glass(ui, tile, 20, night(0.44));
+    light::plate(app, ui, tile, 20, "curtain", 0.62);
+    light::wash(ui, tile, 20.0, night(0.63), night(0.12));
+    let path = Rect::from_min_max(pos2(tile.left() + tile.width() * 0.56, tile.top() + 8.0), tile.max - vec2(12.0, 7.0));
+    light::flight(ui, path, app.mood.accent.c32(), Some(0.60));
     let pic = Rect::from_min_size(tile.min + vec2(24.0, 30.0), vec2(80.0, 80.0));
     let id = super::chrome::logo_texture(ui);
-    picture(ui, pic, 40.0, Some(id), "");
+    ui.painter().image(id, pic, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
     text(ui, pic.right_center() + vec2(22.0, 0.0), Align2::LEFT_CENTER, t("Nightjar", "Nightjar"), bold(34.0), TEXT, tile.width() - 150.0);
     ui.add_space(18.0);
     let r = line(ui, 60.0);
@@ -160,11 +173,11 @@ fn about(app: &mut App, ui: &mut Ui) {
 fn updates(app: &mut App, ui: &mut Ui) {
     use crate::update::{State, supported};
     let accent = app.mood.accent.c32();
-    let r = line(ui, 72.0);
-    glass(ui, r, 16, night(0.3));
+    let ready = matches!(app.updates.state, State::Ready(_));
+    let busy = matches!(app.updates.state, State::Looking | State::Getting(..));
     let mb = |n: u64| n as f64 / 1e6;
     let (says, button) = match &app.updates.state {
-        _ if !supported() => (t("You built this version yourself, so it doesn’t update itself.", "Ezt a verziót te fordítottad, ezért nem frissíti magát.").to_owned(), None),
+        _ if !supported() && !app.demo => (t("You built this version yourself, so it doesn’t update itself.", "Ezt a verziót te fordítottad, ezért nem frissíti magát.").to_owned(), None),
         State::Idle => (t("Nightjar looks for new versions every few hours.", "A Nightjar pár óránként keres új verziót.").to_owned(), Some(t("Check now", "Keresés most"))),
         State::Looking => (t("Looking for a new version…", "Új verzió keresése…").to_owned(), None),
         State::UpToDate => (t("This is the newest version.", "Ez a legújabb verzió.").to_owned(), Some(t("Check now", "Keresés most"))),
@@ -173,11 +186,31 @@ fn updates(app: &mut App, ui: &mut Ui) {
         State::Ready(v) => (t(format!("Version {v} is ready."), format!("A {v} verzió készen áll.")), Some(t("Restart", "Újraindítás"))),
         State::Failed(why) => (why.clone(), Some(t("Try again", "Újra"))),
     };
-    text(ui, pos2(r.left() + 20.0, r.top() + 24.0), Align2::LEFT_CENTER, t("Updates", "Frissítések"), bold(14.5), TEXT, 200.0);
-    paragraph(ui, pos2(r.left() + 20.0, r.top() + 38.0), &says, body(13.0), SOFT, r.width() - 190.0);
+    let label = if ready { t("Ready to update", "Frissítésre kész") } else { t("Updates", "Frissítések") };
+    let btn_width = button.map_or(0.0, |name| text_width(ui, name, bold(13.0)) + 54.0);
+    let room = (ui.available_width() - btn_width - 112.0).max(130.0);
+    let info = ui.painter().layout(says, body(14.0), SOFT, room);
+    let height = (info.size().y + 79.0).max(110.0);
+    let r = line(ui, height);
+    glass(ui, r, 19, night(0.50));
+    let tone = if matches!(app.updates.state, State::Failed(_)) { DANGER } else { accent };
+    light::wash(ui, r, 19.0, tone.gamma_multiply(if ready { 0.19 } else { 0.09 }), white(0.012));
+    let center = r.min + vec2(45.0, 49.0);
+    let badge = Rect::from_center_size(center, vec2(48.0, 48.0));
+    if ready { halo(ui, badge, 24.0, 28, tone.gamma_multiply(0.28)); }
+    ui.painter().circle_filled(center, 24.0, tone.gamma_multiply(0.19));
+    if busy { spinner(ui, center, 15.0, tone); }
+    else {
+        let glyph = if ready || matches!(app.updates.state, State::UpToDate) { icons::CHECK } else { icons::REPEAT };
+        ui.painter().text(center, Align2::CENTER_CENTER, glyph, icon(24.0), tone);
+    }
+    if ready { light::glint(ui, badge.right_top(), 7.0, TEXT); }
+    let at = r.min + vec2(86.0, 35.0);
+    text(ui, at, Align2::LEFT_CENTER, label, bold(18.0), TEXT, room);
+    ui.painter().galley(at + vec2(0.0, 15.0), info, SOFT);
     if let Some(name) = button {
-        let w = text_width(ui, name, bold(13.0)) + 34.0 * 0.9;
-        if pill(ui, pos2(r.right() - 16.0 - w, r.top() + 19.0), name, Some(accent), 34.0).clicked() {
+        let button_pos = pos2(r.right() - btn_width + 1.0, r.center().y - 19.0);
+        if pill(ui, button_pos, name, Some(accent), 38.0).clicked() && !app.demo {
             match app.updates.state {
                 State::Ready(_) => app.restart(),
                 State::Found(_) => app.get_update(),

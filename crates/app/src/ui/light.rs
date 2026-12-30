@@ -31,6 +31,8 @@ pub fn wash(ui: &Ui, r: Rect, radius: f32, left: Color32, right: Color32) {
 }
 
 pub fn mist(app: &mut App, ui: &Ui, r: Rect, rad: u8, art: Option<&Art>, alpha: f32) {
+    if app.settings.theme.plain { return; }
+    let alpha = if app.settings.theme.hue.is_some() { alpha * 0.22 } else { alpha };
     if let Some(id) = art.and_then(|a| app.covers.blurred(ui.ctx(), a)) {
         let uv = Rect::from_min_max(pos2(0.06, 0.12), pos2(0.94, 0.88));
         ui.painter().add(egui::epaint::RectShape::filled(r, rad, white(alpha)).with_texture(id, uv));
@@ -51,31 +53,49 @@ pub fn bird(ui: &Ui, center: Pos2, size: f32, color: Color32) {
 }
 
 pub fn glint(ui: &Ui, p: Pos2, size: f32, color: Color32) {
-    let mut mesh = Mesh::default();
-    mesh.colored_vertex(p, color);
-    for i in 0..8 {
-        let length = match i % 4 { 0 => 0.72, 2 => 1.0, _ => 0.18 };
-        mesh.colored_vertex(p + Vec2::angled(i as f32 * PI / 4.0) * size * length, color);
-        mesh.add_triangle(0, i + 1, (i + 1) % 8 + 1);
+    // Every arm fades towards its sides and its tip. Hard edges this thin would flicker between
+    // pixels while it moves.
+    let thin = (size * 0.17).max(1.1 / ui.ctx().pixels_per_point());
+    let mut m = Mesh::default();
+    for (along, across) in [(vec2(0.0, size), vec2(thin, 0.0)), (vec2(size * 0.72, 0.0), vec2(0.0, thin))] {
+        let c = m.vertices.len() as u32;
+        m.colored_vertex(p, color);
+        for v in [along, across, -along, -across] { m.colored_vertex(p + v, Color32::TRANSPARENT); }
+        for i in 0..4 { m.add_triangle(c, c + 1 + i, c + 1 + (i + 1) % 4); }
     }
-    ui.painter().add(Shape::mesh(mesh));
+    ui.painter().add(Shape::mesh(m));
+}
+
+fn on_ribbon(r: Rect, u: f32, z: f32, sheet: f32) -> Pos2 {
+    let phase = TAU * (1.23 * u + 0.06);
+    let y = 0.55 + 0.19 * phase.sin() + 0.055 * (phase * 2.0 + 1.4).sin()
+        + sheet * (0.15 * (phase * 1.65 + 1.0).cos() - 0.04)
+        + z * (0.032 + 0.16 * (phase + 0.7 * sheet).cos());
+    pos2(r.left() + r.width() * u, r.top() + y * r.height())
+}
+
+/// A travelling reflection. The cloth underneath stays still.
+pub fn sparks(ui: &Ui, r: Rect, tint: Color32, ms: u64) {
+    for (i, phase) in [0.0, 0.36, 0.71].into_iter().enumerate() {
+        let u = ((ms % 17_000) as f32 / 17_000.0 + phase).fract();
+        let k = (u.min(1.0 - u) * 7.0).min(1.0);
+        let point = on_ribbon(r, u, i as f32 * 0.27, (i & 1) as f32);
+        let p = pos2((point.x * 2.0).round() * 0.5, (point.y * 2.0).round() * 0.5);
+        orb(ui, p, 6.0, 13.0, tint.gamma_multiply(k * 0.35));
+        glint(ui, p, 5.0, white(k));
+    }
+    ui.ctx().request_repaint();
 }
 
 /// Two twisted ribbons. Each ridge has a luminous core, a diffuse skirt
 /// and a few fine parallel threads. The span can extend behind the jacket.
 pub fn flight(ui: &Ui, r: Rect, tint: Color32, bird_position: Option<f32>) {
     if !ui.is_rect_visible(r) { return; }
-    let point = |u: f32, z: f32, sheet: f32| {
-        let phase = TAU * (1.23 * u + 0.06);
-        let y = 0.55 + 0.19 * phase.sin() + 0.055 * (phase * 2.0 + 1.4).sin()
-            + sheet * (0.15 * (phase * 1.65 + 1.0).cos() - 0.04)
-            + z * (0.032 + 0.16 * (phase + 0.7 * sheet).cos());
-        pos2(r.left() + r.width() * u, r.top() + y * r.height())
-    };
+    let point = |u, z, sheet| on_ribbon(r, u, z, sheet);
     let mut mesh = Mesh::default();
     let hue = |u: f32| {
         let a = ICE.lerp_to_gamma(tint, 0.42);
-        let b = Color32::from_rgb(240, 136, 255);
+        let b = tint.lerp_to_gamma(ROSE, 0.40);
         a.lerp_to_gamma(b, 0.5 + 0.5 * (u * TAU + 0.7).cos())
     };
     for sheet in [1.0, 0.0] {
@@ -114,7 +134,7 @@ pub fn flight(ui: &Ui, r: Rect, tint: Color32, bird_position: Option<f32>) {
     if let Some(u) = bird_position {
         // Steps of half a pixel: the whole wave behind it is redrawn with each.
         let steps = r.width() * 2.0;
-        let u = (u * steps).round() / steps;
+        let u = if super::motion::still(ui) { 0.32 } else { (u * steps).round() / steps };
         let p = point(u, 0.0, 0.0) - vec2(0.0, 6.0);
         halo(ui, Rect::from_center_size(p, Vec2::splat(18.0)), 9.0, 22, tint.gamma_multiply(0.62));
         bird(ui, p, (r.height() * 0.14).clamp(18.0, 40.0), TEXT);
@@ -122,7 +142,7 @@ pub fn flight(ui: &Ui, r: Rect, tint: Color32, bird_position: Option<f32>) {
 }
 
 /// A real circular UV cutout, including when the radius exceeds CornerRadius's u8.
-fn label(ui: &Ui, id: egui::TextureId, c: Pos2, radius: f32, angle: f32) {
+pub(super) fn label(ui: &Ui, id: egui::TextureId, c: Pos2, radius: f32, angle: f32) {
     let mut m = Mesh::with_texture(id);
     m.vertices.push(Vertex { pos: c, uv: pos2(0.5, 0.5), color: Color32::WHITE });
     for i in 0..64 {
@@ -139,12 +159,12 @@ fn label(ui: &Ui, id: egui::TextureId, c: Pos2, radius: f32, angle: f32) {
 
 /// A round shape with a soft edge of any size. egui's own shadows only round corners up to 255.
 pub fn orb(ui: &Ui, c: Pos2, radius: f32, blur: f32, color: Color32) {
-    const STEPS: u32 = 12;
-    let around = ((radius * 0.5) as u32).clamp(48, 160);
+    let steps = if radius < 20.0 { 4 } else { 12 };
+    let around = ((radius * 0.5) as u32).clamp(if radius < 20.0 { 14 } else { 48 }, 160);
     let mut m = Mesh::default();
     m.colored_vertex(c, color);
-    for ring in 0..=STEPS {
-        let k = ring as f32 / STEPS as f32;
+    for ring in 0..=steps {
+        let k = ring as f32 / steps as f32;
         let faded = color.gamma_multiply(1.0 - k * k * (3.0 - 2.0 * k));
         let away = (radius + (k - 0.5) * blur).max(0.0);
         for i in 0..around {
@@ -193,6 +213,7 @@ pub fn vinyl(app: &mut App, ui: &Ui, r: Rect, art: Option<&Art>, spin: bool) {
     }
     ui.painter().circle_filled(c, rad * 0.38, dark);
     let now = app.player.now();
+    let spin = spin && !app.settings.theme.still;
     let angle = if spin { (now.position_ms % 12_000) as f32 * TAU / 12_000.0 } else { 0.0 };
     if let Some(id) = art.and_then(|a| app.covers.get(ui.ctx(), a, rad * 0.7)) {
         label(ui, id, c, rad * 0.35, angle);
@@ -226,4 +247,31 @@ pub fn arm(ui: &Ui, r: Rect, at: f32, playing: bool) {
     p.circle_filled(pivot, d * 0.019, TEXT);
     p.line_segment([tip - shaft * (0.04 * d), tip + shaft * (0.042 * d)], Stroke::new(d * 0.034, IRIS));
     p.line_segment([tip, tip + shaft * (0.04 * d)], Stroke::new(d * 0.016, TEXT));
+}
+
+pub fn round_art(app: &mut App, ui: &Ui, r: Rect, art: Option<&Art>) {
+    let radius = r.width() / 2.0;
+    if let Some(id) = art.and_then(|a| app.covers.get(ui.ctx(), a, r.width())) {
+        label(ui, id, r.center(), radius, 0.0);
+    } else {
+        ui.painter().circle_filled(r.center(), radius, INK);
+        bird(ui, r.center(), radius, TEXT);
+    }
+    ui.painter().circle_stroke(r.center(), radius, Stroke::new(1.0f32, white(0.27)));
+}
+
+
+/// A single, cached exposure shared by every size of the same surface.
+pub fn plate(app: &mut App, ui: &Ui, r: Rect, radius: u8, name: &str, alpha: f32) {
+    if !ui.is_rect_visible(r) || (app.settings.theme.plain && name != "paper") { return; }
+    let art = Art::Url(format!("asset:{name}"));
+    let points = 310.0 / ui.ctx().pixels_per_point();
+    if let Some(id) = app.covers.get(ui.ctx(), &art, points) {
+        let v = (0.50 * r.height() / r.width()).clamp(0.18, 0.5);
+        let uv = Rect::from_min_max(pos2(0.0, 0.5 - v), pos2(1.0, 0.5 + v));
+        let tint = if name == "paper" { white(alpha) } else {
+            app.mood.accent.c32().lerp_to_gamma(TEXT, 0.52).gamma_multiply(alpha)
+        };
+        ui.painter().add(egui::epaint::RectShape::filled(r, radius, tint).with_texture(id, uv));
+    }
 }

@@ -74,7 +74,9 @@ fn draw_rect_impl<const vert_col_vary: bool, const vert_uvs_vary: bool, const al
         );
 
         let uv_step = (max_uv - min_uv) / (tri_max - tri_min);
-        min_uv += uv_step * (vec2(min_x as f32, min_y as f32) - tri_min).max(Vec2::ZERO); // Offset to account for clip
+        // From the corner to the first pixel. Changed here: it was never negative, which moved what's
+        // drawn by up to half a pixel, but only where the shape wasn't cut.
+        min_uv += uv_step * (vec2(min_x as f32, min_y as f32) - tri_min);
         min_uv += uv_step * 0.5; // Raster at pixel centers
 
         let ts_min = min_uv * texture.fsize;

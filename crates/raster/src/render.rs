@@ -18,6 +18,7 @@ pub fn draw_egui_mesh<const SUBPIX_BITS: i32>(
     buffer: &mut BufferMutRef,
     clip_rect: &egui::Rect,
     mesh: &egui::Mesh,
+    triangles: &[u32],
     vert_offset: Vec2,
     allow_raster_opt: bool,
     convert_tris_to_rects: bool,
@@ -28,6 +29,7 @@ pub fn draw_egui_mesh<const SUBPIX_BITS: i32>(
         buffer,
         clip_rect,
         mesh,
+        triangles,
         vert_offset,
         allow_raster_opt,
         convert_tris_to_rects,
@@ -41,6 +43,7 @@ fn draw_egui_mesh_impl<const SUBPIX_BITS: i32>(
     buffer: &mut BufferMutRef,
     clip_rect: &egui::Rect,
     mesh: &egui::Mesh,
+    triangles: &[u32],
     vert_offset: Vec2,
     allow_raster_opt: bool,
     convert_tris_to_rects: bool,
@@ -53,7 +56,7 @@ fn draw_egui_mesh_impl<const SUBPIX_BITS: i32>(
         return;
     };
 
-    let indices = &mesh.indices;
+    let indices = triangles;
     let vertices = &mesh.vertices;
 
     let clip_bounds = [
@@ -161,7 +164,7 @@ fn draw_egui_mesh_impl<const SUBPIX_BITS: i32>(
             alpha_blend = false;
         }
 
-        let find_rects = convert_tris_to_rects && !vert_col_vary && i + 6 < indices.len();
+        let find_rects = convert_tris_to_rects && !vert_col_vary && i + 6 <= indices.len();
         let mut found_rect = false;
 
         if find_rects {

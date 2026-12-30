@@ -11,12 +11,25 @@ use nj_core::{Collection, Source, Track};
 use std::time::{Duration, Instant};
 
 pub fn draw(app: &mut App, ui: &mut Ui, bar: Rect, all: Rect) {
+    let k = super::motion::change(ui, "popup", egui::Id::new(app.popup.map(|p| p as u8)), 0.19, super::motion::still(ui));
     let Some(p) = app.popup else { return };
-    match p {
+    let at = ui.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new(("popup at", p as u8)))).unwrap_or(bar.center());
+    let origin = if p == Popup::Find { all.center_top() + vec2(0.0, 36.0) } else { at };
+    if p == Popup::Find {
+        let art = app.player.track().and_then(|t| t.art.clone());
+        light::mist(app, ui, all, 0, art.as_ref(), 0.37 * k);
+        ui.painter().rect_filled(all, 0, night(0.72 * k));
+    }
+    let scale = 0.79 + k * 0.21;
+    let transform = egui::emath::TSTransform::new(origin.to_vec2() * (1.0 - scale), scale);
+    ui.with_visual_transform(transform, |ui| {
+        ui.multiply_opacity(0.2 + k * 0.8);
+        match p {
         Popup::Find => find(app, ui, all),
         Popup::Equalizer => over(app, ui, bar, vec2(576.0, 366.0), equalizer),
         Popup::Sleep => over(app, ui, bar, vec2(304.0, 296.0), sleep),
-    }
+        }
+    });
 }
 
 /// A panel above the button that opened it. A press anywhere else closes it.
@@ -36,7 +49,7 @@ fn over(app: &mut App, ui: &mut Ui, bar: Rect, size: egui::Vec2, add: impl FnOnc
 
 fn panel(ui: &Ui, r: Rect) {
     shadow(ui, r, 22, 44, Color32::from_black_alpha(150));
-    ui.painter().rect_filled(r, 22, Color32::from_rgba_unmultiplied(22, 23, 49, 249));
+    ui.painter().rect_filled(r, 22, Color32::from_rgba_unmultiplied(21, 22, 46, 236));
     light::wash(ui, r, 22.0, IRIS.gamma_multiply(0.10), ICE.gamma_multiply(0.035));
     glass(ui, r, 22, Color32::TRANSPARENT);
 }
@@ -84,7 +97,7 @@ pub(super) fn equalizer(app: &mut App, ui: &mut Ui, r: Rect) {
         let y = plot.top() + f * plot.height();
         ui.painter().line_segment([pos2(graph.left() + 8.0, y), pos2(graph.right() - 8.0, y)], egui::Stroke::new(1.0f32, white(0.06)));
     }
-    if app.player.now().playing && app.player.has_spectrum()
+    if !app.settings.theme.still && app.player.now().playing && app.player.has_spectrum()
         && app.player.track().is_some_and(|t| t.source != Source::Spotify) && ui.is_rect_visible(graph) {
         let bars = app.player.spectrum();
         let stride = plot.width() / bars.len() as f32;
@@ -225,9 +238,6 @@ enum Hit {
 fn find(app: &mut App, ui: &mut Ui, all: Rect) {
     app.fonts.cover(ui.ctx(), "↑↓");
     let veil = ui.interact(all, ui.id().with("veil"), Sense::CLICK);
-    let art = app.player.track().and_then(|t| t.art.clone());
-    light::mist(app, ui, all, 0, art.as_ref(), 0.30);
-    ui.painter().rect_filled(all, 0, night(0.68));
     if veil.clicked() {
         app.focus_search = false;
         app.popup = None;
@@ -244,6 +254,7 @@ fn find(app: &mut App, ui: &mut Ui, all: Rect) {
         (Page::Queue, icons::QUEUE, t("Up next", "Következik")),
         (Page::Lyrics, icons::MICROPHONE_STAGE, t("Lyrics", "Dalszöveg")),
         (Page::Settings, icons::GEAR, t("Settings", "Beállítások")),
+        (Page::Year(super::year::latest(app)), icons::MOON, t("Nightbook", "Évkönyv")),
     ];
     if q.is_empty() {
         hits.extend(app.settings.recent.iter().take(5).cloned().map(Hit::Song));
@@ -370,7 +381,7 @@ fn find(app: &mut App, ui: &mut Ui, all: Rect) {
     match hit {
         Hit::Song(s) => app.play(vec![s], 0, None),
         Hit::List(c) => app.go(Page::Open(c)),
-        Hit::Go(Page::Lyrics, ..) => super::room::open(app, ui, false),
+        Hit::Go(Page::Lyrics, ..) => super::room::open(app, false),
         Hit::Go(p, ..) => app.go(p),
         Hit::Everywhere => {
             app.search.text = app.find.trim().into();

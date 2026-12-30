@@ -4,6 +4,15 @@
 
 /// The file behind a name: JPEG, PNG or WebP, square.
 pub fn get(name: &str) -> Option<&'static [u8]> {
-    let _ = name;
-    None
+    let bytes: &'static [u8] = match name {
+        "icon" => include_bytes!("../../../assets/pictures/icon.png"),
+        "curtain" => include_bytes!("../../../assets/pictures/curtain.webp"),
+        "embers" => include_bytes!("../../../assets/pictures/embers.webp"),
+        "tide" => include_bytes!("../../../assets/pictures/tide.webp"),
+        "bus" => include_bytes!("../../../assets/pictures/bus.webp"),
+        "hush" => include_bytes!("../../../assets/pictures/hush.webp"),
+        "paper" => include_bytes!("../../../assets/pictures/paper.webp"),
+        _ => return None,
+    };
+    Some(bytes)
 }

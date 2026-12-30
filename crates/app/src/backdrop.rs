@@ -64,6 +64,14 @@ impl Backdrop {
                 p = p.mix(look.left, 0.49 * look.glow * light(0.32 + s * 0.06, 0.88, 0.6, 0.63));
                 p = p.mix(look.right, 0.53 * look.glow * light(0.91, 0.46 + s2 * 0.08, 0.52, 0.62));
                 p = p.mix(blue, 0.35 * light(0.97, 1.0, 0.6, 0.44 + c * 0.05));
+                let stage = ((look.glow - 0.72) / 0.28).clamp(0.0, 1.0);
+                let folds = (19.0 * u + 2.8 * v + s + 1.3 * (u * 9.0 - v * 3.0).sin()).cos();
+                let veil = (0.5 + 0.5 * folds).powi(3) * curtain;
+                let lit = look.left.mix(look.right, (0.5 + 0.45 * (6.0 * u + c).cos()).clamp(0.0, 1.0));
+                p = p.mix(night, 0.27 + stage * 0.16);
+                p = p.mix(lit, (0.19 + stage * 0.42) * light(0.57, 0.38, 0.6, 0.72));
+                p = p.mix(lit.mix(violet, 0.33), veil * (0.30 + stage * 0.46));
+                p = p.mix(look.right, (0.30 + stage * 0.36) * light(0.81 + s * 0.09, 0.02, 0.24, 0.49));
                 self.grid[y * W + x] = [p.0, p.1, p.2].map(|k| (k.clamp(0.0, 1.0) * 255.0 * 256.0) as u16);
             }
         }

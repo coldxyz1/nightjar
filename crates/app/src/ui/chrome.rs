@@ -18,7 +18,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui, r: Rect) {
     // The name, and a way to fold the bar.
     let logo = Rect::from_min_size(pos2(r.left() + if wide { 16.0 } else { 18.0 }, y), vec2(30.0, 30.0));
     let id = logo_texture(ui);
-    picture(ui, logo, 15.0, Some(id), "");
+    ui.painter().image(id, logo, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
     if wide {
         text(ui, pos2(logo.right() + 10.0, logo.center().y), Align2::LEFT_CENTER, t("Nightjar", "Nightjar"), bold(19.0), TEXT, 120.0);
         if IconButton::new(icons::SIDEBAR_SIMPLE, t("Narrow sidebar", "Keskeny oldalsáv")).size(18.0).at(ui, pos2(r.right() - 26.0, logo.center().y)).clicked() {
@@ -39,14 +39,16 @@ pub fn sidebar(app: &mut App, ui: &mut Ui, r: Rect) {
         }
     }
     y = logo.bottom() + if short { 10.0 } else { 19.0 };
+    let year = match &app.page { Page::Year(y) => *y, _ => super::year::latest(app) };
     let items = [
         (Page::Home, icons::HOUSE, t("Home", "Kezdőlap")),
         (Page::Liked, icons::HEART, t("Liked songs", "Kedvelt számok")),
         (Page::Files, icons::FOLDER, t("On this computer", "Ezen a gépen")),
         (Page::Audius, icons::GLOBE_SIMPLE, t("Audius", "Audius")),
         (Page::Radio, icons::RADIO, t("Radio", "Rádió")),
+        (Page::Year(year), icons::MOON, t("Nightbook", "Évkönyv")),
     ];
-    let step = if short { 35.0 } else { 39.0 };
+    let step = if short { 32.0 } else { 39.0 };
     for (page, glyph, name) in items {
         if nav(ui, Rect::from_min_size(pos2(r.left() + 8.0, y), vec2(r.width() - 16.0, step - 2.0)), glyph, name, app.page == page, wide, accent) {
             app.go(page);
@@ -67,13 +69,13 @@ pub fn sidebar(app: &mut App, ui: &mut Ui, r: Rect) {
         text(ui, pos2(start + 31.0, y + 13.0), Align2::LEFT_CENTER, t("Library", "Könyvtár"), bold(14.0), TEXT, r.width() - 58.0);
         y += 34.0;
         if app.spotify.playlists.ready().is_some_and(|l| !l.is_empty()) {
-            let a = pill(ui, pos2(start, y), t("Playlists", "Listák"), (!albums).then_some(accent), 28.0);
-            let b = pill(ui, pos2(a.rect.right() + 6.0, y), t("Albums", "Albumok"), albums.then_some(accent), 28.0);
-            if a.clicked() || b.clicked() {
-                albums = b.clicked();
+            let group = Rect::from_min_size(pos2(start, y), vec2(172.0, 32.0));
+            let names = [t("Playlists", "Listák"), t("Albums", "Albumok")];
+            if let Some(i) = segment(ui, group, &names, usize::from(albums), "library tabs") {
+                albums = i == 1;
                 ui.data_mut(|d| d.insert_temp(tabs, albums));
             }
-            y += 36.0;
+            y += 38.0;
         }
     }
     let list = Rect::from_min_max(pos2(r.left(), y), pos2(r.right(), foot.top() - 8.0));
@@ -82,19 +84,34 @@ pub fn sidebar(app: &mut App, ui: &mut Ui, r: Rect) {
     if nav(ui, foot, icons::GEAR, t("Settings", "Beállítások"), app.page == Page::Settings, wide, accent) {
         app.go(Page::Settings);
     }
-    if ready && nav(ui, foot.translate(vec2(0.0, 40.0)), icons::REPEAT, t("Restart to update", "Újraindítás a frissítéshez"), true, wide, accent) {
-        app.restart();
+    if ready {
+        let update = foot.translate(vec2(0.0, 40.0));
+        let label = t("Restart to update", "Újraindítás és frissítés");
+        let res = ui.interact(update, ui.id().with("apply update"), Sense::click());
+        named(&res, WidgetType::Button, label);
+        let (button, hot) = super::motion::rise(ui, &res, update.shrink2(vec2(1.0, 2.0)));
+        light::wash(ui, button, 12.0, accent.lerp_to_gamma(TEXT, 0.2 + hot * 0.35), accent);
+        let c = if wide { button.left_center() + vec2(21.0, 0.0) } else { button.center() };
+        ui.painter().text(c, Align2::CENTER_CENTER, icons::REPEAT, icon(18.0), INK);
+        if wide { text(ui, c + vec2(17.0, 0.0), Align2::LEFT_CENTER, label, bold(13.0), INK, button.width() - 48.0); }
+        focus_ring(ui, &res, 12);
+        if res.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(label).clicked() && !app.demo {
+            app.restart();
+        }
     }
 }
 
 fn nav(ui: &mut Ui, r: Rect, glyph: &str, name: &str, on: bool, wide: bool, accent: Color32) -> bool {
     let res = ui.interact(r, ui.id().with(("nav", name)), Sense::click());
     named(&res, WidgetType::Button, name);
+    let (hot, press) = super::motion::feedback(ui, &res);
     if on {
-        light::wash(ui, r, 12.0, IRIS.gamma_multiply(if res.hovered() { 0.36 } else { 0.25 }), accent.gamma_multiply(0.08));
-        ui.painter().rect_filled(Rect::from_center_size(r.left_center() + vec2(2.0, 0.0), vec2(3.0, 15.0)), 2, accent);
-    } else if res.hovered() {
-        ui.painter().rect_filled(r, 12, white(0.055));
+        let y = super::motion::ease(ui, ui.id().with("nav marker"), r.center().y, 0.22);
+        let active = r.translate(vec2(0.0, y - r.center().y));
+        light::wash(ui, active, 12.0, accent.gamma_multiply(0.21 + hot * 0.08), accent.gamma_multiply(0.06));
+        ui.painter().rect_filled(Rect::from_center_size(active.left_center() + vec2(2.0, 0.0), vec2(3.0, 16.0)), 2, accent);
+    } else if hot > 0.0 {
+        ui.painter().rect_filled(r.shrink(press), 12, white(0.08 * hot));
     }
     let color = if glyph == icons::HEART { ROSE } else if on { accent } else { SOFT };
     let x = if wide { r.left() + 21.0 } else { r.center().x };
@@ -139,7 +156,8 @@ fn library(app: &mut App, ui: &mut Ui, area: Rect, wide: bool, albums: bool) {
     child(ui, area, ("library", albums, wide), |ui| {
         let row = if wide { 48.0 } else { 50.0 };
         ui.spacing_mut().item_spacing.y = 0.0;
-        egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, row, count, |ui, range| {
+        let fade = super::motion::fade_from(ui);
+        let view = egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, row, count, |ui, range| {
             for i in range {
                 let item = if i < a { app.spotify.playlists.ready().and_then(|v| v.get(i)).cloned() }
                     else if i < a + b { app.spotify.albums.ready().and_then(|v| v.get(i - a)).cloned() }
@@ -179,6 +197,8 @@ fn library(app: &mut App, ui: &mut Ui, area: Rect, wide: bool, albums: bool) {
                 });
             }
         });
+        let y = view.state.offset.y;
+        super::motion::fade_edges(ui, fade, area.shrink2(vec2(4.0, 0.0)), y, view.content_size.y - area.height() - y);
     });
     if let Some(c) = open {
         app.go(Page::Open(c));
@@ -276,14 +296,24 @@ pub fn play_button(app: &mut App, ui: &mut Ui, c: egui::Pos2, radius: f32) {
     let name = if now.playing { t("Pause", "Szünet") } else { t("Play", "Lejátszás") };
     let res = ui.interact(Rect::from_center_size(c, vec2(radius * 2.0, radius * 2.0)), ui.id().with("play"), Sense::click());
     named(&res, WidgetType::Button, name);
-    let grow = if res.is_pointer_button_down_on() { -1.5 } else if res.hovered() { 1.5 } else { 0.0 };
+    let (hot, down) = super::motion::feedback(ui, &res);
+    let grow = 1.6 * hot - 3.0 * down;
     halo(ui, res.rect, radius, 16, app.mood.accent.alpha(0.30));
     ui.painter().circle_filled(c, radius + grow, app.mood.accent.c32().lerp_to_gamma(TEXT, 0.57));
     if now.loading {
         spinner(ui, c, radius * 0.45, INK);
     } else {
-        let glyph = if now.playing { icons::fill::PAUSE } else { icons::fill::PLAY };
-        ui.painter().text(c, Align2::CENTER_CENTER, glyph, icon_fill(18.0), INK);
+        let k = super::motion::ease(ui, res.id.with("play shape"), if now.playing { 1.0 } else { 0.0 }, 0.19);
+        for half in 0..2 {
+            let mut points = Vec::new();
+            for (p, q) in [(0.0, -1.0), (1.0, -1.0), (1.0, 1.0), (0.0, 1.0)] {
+                let u = (half as f32 + p) * 0.5;
+                let play = vec2(-0.26 + 0.68 * u, q * (1.0 - u * 0.97) * 0.42);
+                let pause = vec2(-0.31 + half as f32 * 0.38 + p * 0.24, q * 0.39);
+                points.push(c + (play * (1.0 - k) + pause * k) * (radius + grow));
+            }
+            ui.painter().add(egui::Shape::convex_polygon(points, INK, egui::Stroke::NONE));
+        }
     }
     focus_ring(ui, &res, radius as u8);
     if res.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(name).clicked() {
@@ -357,13 +387,14 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, r: Rect) {
     let art = track.art.as_ref();
     shadow(ui, r, 26, 34, Color32::from_black_alpha(140));
     ui.painter().rect_filled(r, 26, night(0.90));
-    light::mist(app, ui, r, 26, art, 0.19);
-    light::wash(ui, r, 26.0, night(0.24), night(0.70));
+    light::mist(app, ui, r, 26, art, 0.32);
+    light::wash(ui, r, 26.0, app.mood.left.alpha(0.25), night(0.62));
     glass(ui, r, 26, Color32::TRANSPARENT);
     let y = r.center().y;
     let accent = app.mood.accent.c32();
     let compact = r.width() < 1030.0;
-    let disc = Rect::from_center_size(pos2(r.left() + 40.0, y), vec2(56.0, 56.0));
+    let change = 1.0 - super::motion::song(ui);
+    let disc = Rect::from_center_size(pos2(r.left() + 40.0, y + change * 6.0), vec2(56.0, 56.0)).shrink(3.0 * change);
     let id = art.and_then(|a| app.covers.get(ui.ctx(), a, 56.0));
     let mid = r.center().x - if compact { 15.0 } else { 0.0 };
     let long = app.player.now().duration_ms >= 3_600_000;
@@ -371,7 +402,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, r: Rect) {
         - if long { 21.0 } else { 0.0 };
     let title = app.player.station_title.as_deref().unwrap_or(&track.title);
     let under = if app.player.station_title.is_some() { &track.title } else { &track.artist };
-    let x = disc.right() + 14.0;
+    let x = disc.right() + 14.0 + 8.0 * change;
     let side = (mid - half - x - if long { 125.0 } else { 104.0 }).clamp(76.0, 270.0);
     let w = side.min(text_width(ui, title, bold(15.0)).max(text_width(ui, under, body(13.0))) + 4.0);
     let hit = Rect::from_min_max(disc.min, pos2(x + w, disc.bottom()));
@@ -387,7 +418,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, r: Rect) {
     text(ui, pos2(x, y + 10.0), Align2::LEFT_CENTER, under, body(13.0), SOFT, side);
     focus_ring(ui, &whole, 12);
     if whole.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(open).clicked() {
-        if app.page == Page::Lyrics { app.go_back(); } else { room::open(app, ui, track.source == Source::Radio); }
+        if app.page == Page::Lyrics { app.go_back(); } else if track.source == Source::Radio && app.settings.player == 0 { room::open(app, true); }
+        else { app.go(Page::Lyrics); }
     }
     like(app, ui, &track, pos2(x + w + 23.0, y));
     let live = app.player.now().duration_ms == 0;
@@ -436,7 +468,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, r: Rect) {
     }
     x -= dx;
     if IconButton::new(icons::MICROPHONE_STAGE, t("Lyrics (L)", "Dalszöveg (L)")).size(18.0).color(on(app.page == Page::Lyrics)).at(ui, pos2(x, y)).clicked() {
-        room::toggle(app, ui)
+        room::toggle(app)
     }
     {
         for (glyph, name, pop, lit) in [

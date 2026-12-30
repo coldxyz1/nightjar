@@ -1,10 +1,14 @@
 //! What's drawn, from the outside in.
 
+mod motion;
+mod year;
+mod appearance;
 mod chrome;
 mod hero;
 mod lists;
 mod light;
 mod room;
+mod looks;
 mod pages;
 mod popups;
 mod settings;
@@ -20,14 +24,17 @@ use widgets::*;
 pub fn draw(app: &mut App, ui: &mut Ui) {
     let all = ui.max_rect();
     keys(app, ui);
+    let arrival = motion::begin(app, ui);
     if app.mini {
         return chrome::mini(app, ui, all);
     }
     if app.stage {
         stage::draw(app, ui, all);
+        motion::bridge(app, ui, true);
         return toasts(app, ui, all);
     }
     app.drift = 0.0;
+    light::plate(app, ui, all, 0, "curtain", 0.19);
     let gap = if all.width() < 1050.0 { 10.0 } else { 16.0 };
     let frame = all.shrink(gap);
     let listening = app.page == Page::Lyrics && app.player.track().is_some();
@@ -41,22 +48,25 @@ pub fn draw(app: &mut App, ui: &mut Ui) {
     let mut surface = ui.new_child(egui::UiBuilder::new().max_rect(all).id_salt("surface"));
     if app.popup == Some(Popup::Find) {
         surface.disable();
+        surface.set_opacity(0.86);
     }
+    motion::anchor(ui, false, Rect::from_center_size(bar.left_center() + vec2(40.0, 0.0), vec2(56.0, 56.0)));
     if listening {
         let r = Rect::from_min_max(frame.min, pos2(frame.right(), bottom));
-        room::draw(app, &mut surface, r);
+        motion::enter(&mut surface, arrival, |ui| room::draw(app, ui, r.translate(motion::slide(arrival))));
     } else {
         chrome::sidebar(app, &mut surface, side);
         let x = side.right() + gap;
         let y = frame.top() + if all.height() < 680.0 { 50.0 } else { 56.0 };
         let top = Rect::from_min_max(pos2(x, frame.top()), pos2(frame.right(), y));
         let body = Rect::from_min_max(pos2(x, y), pos2(all.right(), bottom));
-        pages::draw(app, &mut surface, body);
+        motion::enter(&mut surface, arrival, |ui| pages::draw(app, ui, body.translate(motion::slide(arrival))));
         chrome::top_bar(app, &mut surface, top);
     }
     if playing {
         child(&mut surface, bar.expand(11.0), "dock", |ui| chrome::player_bar(app, ui, bar));
     }
+    motion::bridge(app, ui, false);
     popups::draw(app, ui, bar, all);
     toasts(app, ui, all);
 }
@@ -113,7 +123,12 @@ fn keys(app: &mut App, ui: &mut Ui) {
         if app.popup.take().is_some() {
             app.focus_search = false;
         } else if app.stage {
-            set_stage(app, false);
+            let menu = egui::Id::new("cinema picker");
+            if ui.data(|d| d.get_temp::<bool>(menu)).unwrap_or_default() {
+                ui.data_mut(|d| d.insert_temp(menu, false));
+            } else {
+                set_stage(app, false);
+            }
         } else if app.mini {
             app.mini = false;
             app.ask(Ask::Mini(false));
@@ -159,7 +174,7 @@ fn keys(app: &mut App, ui: &mut Ui) {
         set_stage(app, !app.stage);
     }
     if act(Modifiers::NONE, Key::L) && !app.mini && !app.stage {
-        room::toggle(app, ui)
+        room::toggle(app)
     }
 }
 
@@ -173,9 +188,17 @@ pub fn set_stage(app: &mut App, on: bool) {
 }
 
 /// A short line in the middle of an empty page, with something to do about it.
-fn empty(ui: &mut Ui, area: Rect, icon_name: &str, title: &str, hint: &str, action: Option<(&str, egui::Color32)>) -> bool {
-    let c = pos2(area.center().x, area.top() + (area.height() * 0.36).min(240.0));
-    ui.painter().text(c - vec2(0.0, 44.0), Align2::CENTER_CENTER, icon_name, icon(44.0), IRIS);
+fn empty(covers: &mut crate::covers::Covers, ui: &mut Ui, area: Rect, icon_name: &str, title: &str, hint: &str, action: Option<(&str, egui::Color32)>) -> bool {
+    let side = (area.height() * 0.36).clamp(70.0, 192.0);
+    let c = pos2(area.center().x, area.top() + (area.height() * 0.53).min(380.0));
+    let illustration = Rect::from_center_size(c - vec2(0.0, side * 0.5 + 24.0), vec2(side, side));
+    if area.height() > 270.0
+        && let Some(id) = covers.get(ui.ctx(), &nj_core::Art::Url("asset:hush".into()), side)
+    {
+        picture(ui, illustration, 0.5 * side, Some(id), icon_name);
+    } else {
+        ui.painter().text(c - vec2(0.0, 44.0), Align2::CENTER_CENTER, icon_name, icon(44.0), IRIS);
+    }
     text(ui, c, Align2::CENTER_CENTER, title, bold(20.0), TEXT, area.width());
     let g = ui.painter().layout_job({
         let mut j = egui::text::LayoutJob::simple(hint.to_owned(), body(14.0), SOFT, 420.0_f32.min(area.width() - 32.0));

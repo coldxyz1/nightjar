@@ -2,6 +2,11 @@
 
 use egui::Color32;
 
+// The app interpolates its palette before building the UI on the same thread.
+thread_local! {
+    pub static STILL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgb(pub f32, pub f32, pub f32);
 
@@ -77,12 +82,12 @@ impl Mood {
         let glow = |c: [f32; 3], l: f32| {
             let h = c[2].rem_euclid(std::f32::consts::TAU);
             let warm = (1.0 - (h - 1.25).abs() / 0.85).clamp(0.0, 1.0);
-            Rgb::from_lch([l + 0.05 * warm, (c[1] * 1.15).min(0.15), h - warm * (h - 0.16) * 0.9])
+            Rgb::from_lch([l + 0.035 * warm, (c[1] * 1.42).min(0.185), h - warm * 0.31])
         };
         Self {
-            left: glow(a, 0.45),
-            right: glow(b, 0.41),
-            accent: Rgb::from_lch([0.86, a[1].clamp(0.06, 0.105), a[2]]),
+            left: glow(a, 0.433),
+            right: glow(b, 0.403),
+            accent: Rgb::from_lch([0.875, a[1].clamp(0.085, 0.158), a[2]]),
         }
     }
 
@@ -134,6 +139,8 @@ impl Mood {
     }
 
     pub fn mix(self, o: Mood, t: f32) -> Mood {
+        if STILL.get() || t >= 0.64 { return o; }
+        let t = t / 0.64;
         Mood { left: self.left.mix(o.left, t), right: self.right.mix(o.right, t), accent: self.accent.mix(o.accent, t) }
     }
 }

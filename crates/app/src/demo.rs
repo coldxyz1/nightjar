@@ -48,7 +48,11 @@ pub const WORDS: &str = "[00:08.00]The harbour lights are blinking out of time
 [01:17.20]So tune me in, I'm somewhere in the static";
 
 fn art(n: usize) -> Option<Art> {
-    Some(Art::Url(format!("demo:{n}")))
+    Some(Art::Url(match n {
+        0 => "asset:tide".into(),
+        20 => "asset:bus".into(),
+        _ => format!("demo:{n}"),
+    }))
 }
 
 pub fn tracks(source: Source) -> Vec<Track> {
