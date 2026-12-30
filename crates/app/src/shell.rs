@@ -312,6 +312,8 @@ impl<A: App> Shell<A> {
                 .collect();
             let _ = pixels.present_with_damage(&rects);
         } else {
+            // On some systems it has work to do when it's let go.
+            #[allow(clippy::drop_non_drop)]
             drop(pixels);
         }
         live.pace.drew(started);

@@ -17,7 +17,7 @@ pub fn search(query: &str) -> Result<Vec<Track>> {
 }
 
 fn trending_at(base: &str) -> Result<Vec<Track>> {
-    let answer = net::get_json(&format!("{base}/tracks/trending"), &[APP])?;
+    let answer = ask(&format!("{base}/tracks/trending"), &[APP])?;
     Ok(tracks(&answer))
 }
 
@@ -26,8 +26,13 @@ fn search_at(base: &str, query: &str) -> Result<Vec<Track>> {
     if query.is_empty() {
         return Ok(Vec::new());
     }
-    let answer = net::get_json(&format!("{base}/tracks/search"), &[("query", query), APP])?;
+    let answer = ask(&format!("{base}/tracks/search"), &[("query", query), APP])?;
     Ok(tracks(&answer))
+}
+
+/// Audius has slow spells in which a question is often answered the second time.
+fn ask(url: &str, query: &[(&str, &str)]) -> Result<Value> {
+    net::get_json(url, query).or_else(|_| net::get_json(url, query))
 }
 
 fn tracks(answer: &Value) -> Vec<Track> {
