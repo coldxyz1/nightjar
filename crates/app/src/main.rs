@@ -14,6 +14,7 @@ mod logo;
 #[cfg(windows)]
 mod media_keys;
 mod pick;
+mod pictures;
 mod player;
 mod shell;
 mod shot;

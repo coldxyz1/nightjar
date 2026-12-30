@@ -63,7 +63,7 @@ pub struct Mood {
 
 impl Mood {
     pub fn dusk() -> Self {
-        Self::from_hues([0.62, 0.11, 0.62], [0.42, 0.12, 4.75])
+        Self::from_hues([0.62, 0.15, 4.78], [0.52, 0.16, 5.57])
     }
 
     /// The colours around one hue, in degrees.
@@ -80,9 +80,9 @@ impl Mood {
             Rgb::from_lch([l + 0.05 * warm, (c[1] * 1.15).min(0.15), h - warm * (h - 0.16) * 0.9])
         };
         Self {
-            left: glow(a, 0.50),
-            right: glow(b, 0.43),
-            accent: Rgb::from_lch([0.83, a[1].clamp(0.0, 0.125), a[2]]),
+            left: glow(a, 0.45),
+            right: glow(b, 0.41),
+            accent: Rgb::from_lch([0.86, a[1].clamp(0.06, 0.105), a[2]]),
         }
     }
 

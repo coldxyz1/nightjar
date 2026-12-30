@@ -3,18 +3,22 @@
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
 use std::sync::Arc;
 
-pub const TEXT: Color32 = Color32::from_rgb(241, 241, 248);
-pub const SOFT: Color32 = Color32::from_rgb(180, 183, 206);
-pub const FAINT: Color32 = Color32::from_rgb(140, 144, 172);
+pub const TEXT: Color32 = Color32::from_rgb(248, 248, 255);
+pub const SOFT: Color32 = Color32::from_rgb(211, 214, 240);
+pub const FAINT: Color32 = Color32::from_rgb(188, 193, 223);
 /// Text on the accent colour.
-pub const INK: Color32 = Color32::from_rgb(19, 20, 34);
-pub const DANGER: Color32 = Color32::from_rgb(255, 151, 138);
+pub const INK: Color32 = Color32::from_rgb(21, 17, 47);
+pub const DANGER: Color32 = Color32::from_rgb(255, 174, 178);
+
+pub const ROSE: Color32 = Color32::from_rgb(255, 142, 189);
+pub const IRIS: Color32 = Color32::from_rgb(185, 164, 255);
+pub const ICE: Color32 = Color32::from_rgb(147, 222, 255);
 
 pub fn white(a: f32) -> Color32 {
     Color32::from_white_alpha((a * 255.0) as u8)
 }
 pub fn night(a: f32) -> Color32 {
-    Color32::from_rgba_unmultiplied(11, 12, 24, (a * 255.0) as u8)
+    Color32::from_rgba_unmultiplied(10, 11, 32, (a * 255.0) as u8)
 }
 
 fn family(name: &str) -> FontFamily {
@@ -160,16 +164,16 @@ pub fn style(ctx: &egui::Context) {
     ctx.all_styles_mut(|s| {
         s.interaction.selectable_labels = false;
         s.interaction.tooltip_delay = 0.35;
-        s.animation_time = 0.14;
+        s.animation_time = 0.0;
         s.visuals.text_options.max_texture_side = 1024;
         s.visuals.panel_fill = Color32::TRANSPARENT;
-        s.visuals.window_fill = Color32::from_rgb(34, 36, 58);
-        s.visuals.window_stroke = egui::Stroke::new(1.0f32, white(0.1));
+        s.visuals.window_fill = Color32::from_rgb(32, 33, 65);
+        s.visuals.window_stroke = egui::Stroke::new(1.0f32, white(0.16));
         s.visuals.popup_shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(110) };
         s.visuals.menu_corner_radius = 12.into();
         s.visuals.extreme_bg_color = white(0.06);
         s.visuals.override_text_color = Some(TEXT);
-        s.visuals.selection.bg_fill = Color32::from_rgb(96, 92, 150);
+        s.visuals.selection.bg_fill = Color32::from_rgb(88, 75, 156);
         s.visuals.text_cursor.stroke = egui::Stroke::new(2.0f32, TEXT);
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
         s.spacing.menu_margin = egui::Margin::same(6);

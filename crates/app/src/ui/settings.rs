@@ -1,73 +1,153 @@
-//! Folders, Spotify, sound and language.
-
-use super::lists::head;
-use super::widgets::*;
-use crate::app::{App, open};
+//! A compact settings index and an independently scrolling detail pane.
+use super::{light, pages, popups, widgets::*};
+use crate::app::{App, Page, open};
 use crate::icons;
 use crate::lang::t;
 use crate::theme::*;
-use egui::{Align2, Rect, Sense, Ui, pos2, vec2};
+use egui::{Align2, Color32, CursorIcon, Id, Rect, Sense, Ui, WidgetType, pos2, vec2};
 use nj_sources::soloist::Phase;
 
-const WIDTH: f32 = 700.0;
+pub const SPOTIFY: usize = 2;
 
 fn line(ui: &mut Ui, h: f32) -> Rect {
-    let w = ui.available_width().min(WIDTH);
-    ui.allocate_exact_size(vec2(w, h), Sense::hover()).0
+    ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover()).0
 }
 
-pub fn draw(app: &mut App, ui: &mut Ui) {
-    let accent = app.mood.accent.c32();
-    let r = line(ui, 66.0);
-    text(ui, pos2(r.left() + 4.0, r.top() + 30.0), Align2::LEFT_CENTER, t("Settings", "Beállítások"), bold(32.0), TEXT, r.width());
-    folders(app, ui);
-    spotify(app, ui);
+pub fn open_category(app: &mut App, ui: &Ui, index: usize) {
+    ui.data_mut(|d| d.insert_temp(Id::new("settings tab"), index));
+    app.go(Page::Settings);
+}
 
-    head(ui, t("Sound", "Hang"));
-    let r = line(ui, 72.0);
+pub fn draw(app: &mut App, ui: &mut Ui, area: Rect) {
+    let labels = [
+        (icons::SLIDERS_HORIZONTAL, t("Playback", "Lejátszás"), IRIS),
+        (icons::FOLDER, t("Music folders", "Zenemappák"), ICE),
+        (icons::MUSIC_NOTES, t("Spotify Premium", "Spotify Premium"), Color32::from_rgb(123, 236, 199)),
+        (icons::GLOBE_SIMPLE, t("Language", "Nyelv"), ROSE),
+        (icons::SIDEBAR_SIMPLE, t("Keyboard", "Billentyűk"), Color32::from_rgb(255, 197, 138)),
+        (icons::MOON, t("About", "Névjegy"), SOFT),
+    ];
+    let key = Id::new("settings tab");
+    let default = if !app.can_play_spotify() || matches!(app.player.soloist_phase(), Some(Phase::NeedsPairing)) { SPOTIFY } else { 0 };
+    let mut tab = ui.data(|d| d.get_temp::<usize>(key)).unwrap_or(default).min(labels.len() - 1);
+    let margin = ((area.width() - 1040.0) * 0.5).max(0.0);
+    let r = area.shrink2(vec2(margin, 0.0));
+    let compact = r.width() < 754.0;
+    let nav_w = if compact { 56.0 } else { 198.0 };
+    let nav = Rect::from_min_size(r.min + vec2(0.0, 6.0), vec2(nav_w, if compact { 300.0 } else { 354.0 }));
+    glass(ui, nav, 20, night(0.34));
+    if !compact {
+        text(ui, nav.min + vec2(18.0, 34.0), Align2::LEFT_CENTER, t("Settings", "Beállítások"), bold(24.0), TEXT, nav_w - 32.0);
+    }
+    for (i, &(glyph, name, color)) in labels.iter().enumerate() {
+        let y = nav.top() + if compact { 8.0 } else { 62.0 } + i as f32 * 47.0;
+        let row = Rect::from_min_size(pos2(nav.left() + 7.0, y), vec2(nav.width() - 14.0, 42.0));
+        let res = ui.interact(row, key.with(i), Sense::click());
+        named(&res, WidgetType::Button, name);
+        if i == tab || res.hovered() {
+            light::wash(ui, row, 12.0, color.gamma_multiply(if res.hovered() { 0.22 } else { 0.16 }), white(0.05));
+        }
+        let c = row.left_center() + vec2(21.0, 0.0);
+        ui.painter().rect_filled(Rect::from_center_size(c, vec2(28.0, 28.0)), 9, color.gamma_multiply(0.17));
+        ui.painter().text(c, Align2::CENTER_CENTER, glyph, icon(17.0), color);
+        if !compact {
+            text(ui, c + vec2(24.0, 0.0), Align2::LEFT_CENTER, name, if i == tab { bold(14.0) } else { body(14.0) }, TEXT, row.width() - 51.0);
+        }
+        focus_ring(ui, &res, 12);
+        let res = res.on_hover_cursor(CursorIcon::PointingHand);
+        let res = if compact { res.on_hover_text(name) } else { res };
+        if res.clicked() {
+            tab = i;
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(key, tab));
+    if tab == 4 { app.fonts.cover(ui.ctx(), "←→↑↓"); }
+    let pane = Rect::from_min_max(pos2(nav.right() + if compact { 10.0 } else { 20.0 }, nav.top()), r.max);
+    pages::scroll(ui, pane, ("settings", tab), |ui| {
+        let top = line(ui, 62.0);
+        let (glyph, name, shade) = labels[tab];
+        let c = top.left_center() + vec2(21.0, -2.0);
+        halo(ui, Rect::from_center_size(c, vec2(28.0, 28.0)), 13.0, 24, shade.gamma_multiply(0.30));
+        ui.painter().rect_filled(Rect::from_center_size(c, vec2(38.0, 38.0)), 13, shade);
+        ui.painter().text(c, Align2::CENTER_CENTER, glyph, icon(22.0), INK);
+        text(ui, c + vec2(33.0, 0.0), Align2::LEFT_CENTER, name, bold(26.0), TEXT, top.width() - 60.0);
+        match tab {
+            0 => playback(app, ui),
+            1 => folders(app, ui),
+            2 => spotify(app, ui),
+            3 => language(app, ui),
+            4 => shortcuts(ui),
+            _ => about(ui),
+        }
+    });
+}
+
+fn playback(app: &mut App, ui: &mut Ui) {
+    let accent = app.mood.accent.c32();
+    let r = line(ui, 366.0);
+    glass(ui, r, 20, night(0.36));
+    light::wash(ui, r, 20.0, IRIS.gamma_multiply(0.09), white(0.02));
+    child(ui, r, "sound controls", |ui| popups::equalizer(app, ui, r));
+    ui.add_space(12.0);
+    let r = line(ui, 86.0);
     glass(ui, r, 16, night(0.3));
-    text(ui, pos2(r.left() + 20.0, r.center().y - 9.0), Align2::LEFT_CENTER, t("Crossfade", "Átúsztatás"), bold(14.5), TEXT, 200.0);
+    text(ui, pos2(r.left() + 20.0, r.top() + 22.0), Align2::LEFT_CENTER, t("Crossfade", "Átúsztatás"), bold(14.5), TEXT, 200.0);
     let x = app.settings.crossfade;
     let says = if x < 0.5 { t("Off. Songs follow each other without a gap.", "Ki. A számok szünet nélkül követik egymást.").into() } else { t(format!("{x:.0} seconds between your own songs and Audius"), format!("{x:.0} másodperc a saját számok és az Audius között")) };
-    text(ui, pos2(r.left() + 20.0, r.center().y + 11.0), Align2::LEFT_CENTER, &says, body(13.0), SOFT, r.width() - 260.0);
+    paragraph(ui, pos2(r.left() + 20.0, r.top() + 36.0), &says, body(13.0), SOFT, r.width() - 260.0);
     let (new, _) = slider(ui, Rect::from_center_size(pos2(r.right() - 116.0, r.center().y), vec2(180.0, 4.0)), t("Crossfade", "Átúsztatás"), x / 12.0, accent, 1.0 / 12.0);
     if let Some(v) = new {
         app.settings.crossfade = (v * 12.0).round();
         app.player.set_crossfade(app.settings.crossfade);
         app.save();
     }
+}
 
-    head(ui, t("Language", "Nyelv"));
+fn language(app: &mut App, ui: &mut Ui) {
+    let accent = app.mood.accent.c32();
     let r = line(ui, 40.0);
     let hu = t(false, true);
-    if pill(ui, r.min + vec2(4.0, 0.0), "English", (!hu).then_some(accent), 36.0).clicked() {
+    if pill(ui, r.min + vec2(4.0, 0.0), t("English", "English"), (!hu).then_some(accent), 36.0).clicked() {
         app.settings.hungarian = Some(false);
         crate::lang::set_hungarian(false);
         app.save();
     }
-    if pill(ui, r.min + vec2(100.0, 0.0), "Magyar", hu.then_some(accent), 36.0).clicked() {
+    if pill(ui, r.min + vec2(100.0, 0.0), t("Magyar", "Magyar"), hu.then_some(accent), 36.0).clicked() {
         app.settings.hungarian = Some(true);
         crate::lang::set_hungarian(true);
         app.save();
     }
+}
 
-    head(ui, t("Keys", "Billentyűk"));
+fn shortcuts(ui: &mut Ui) {
     let keys = [
-        ("Space", t("Play or pause", "Lejátszás vagy szünet")),
-        ("Ctrl ← →", t("Previous or next song", "Előző vagy következő szám")),
-        ("← →", t("Back or forward 5 seconds", "5 másodperc vissza vagy előre")),
-        ("Ctrl K", t("Play or go to anything", "Bármi lejátszása vagy megnyitása")),
-        ("Ctrl F", t("Search everywhere", "Keresés mindenhol")),
-        ("L", t("Lyrics", "Dalszöveg")),
-        ("F", t("Full screen", "Teljes képernyő")),
-        ("M", t("Mute", "Némítás")),
+        (t("Space", "Szóköz"), t("Play or pause", "Lejátszás vagy szünet")),
+        (t("Ctrl ← →", "Ctrl ← →"), t("Previous or next song", "Előző vagy következő szám")),
+        (t("← →", "← →"), t("Back or forward 5 seconds", "5 másodperc vissza vagy előre")),
+        (t("Ctrl K", "Ctrl K"), t("Play or go to anything", "Bármi lejátszása vagy megnyitása")),
+        (t("Ctrl F", "Ctrl F"), t("Search everywhere", "Keresés mindenhol")),
+        (t("L", "L"), t("Lyrics", "Dalszöveg")),
+        (t("F", "F"), t("Full screen", "Teljes képernyő")),
+        (t("↑ ↓", "↑ ↓"), t("Change full-screen scene", "Teljes képernyős nézet váltása")),
+        (t("M", "M"), t("Mute", "Némítás")),
     ];
     for (k, what) in keys {
-        let r = line(ui, 30.0);
-        text(ui, pos2(r.left() + 4.0, r.center().y), Align2::LEFT_CENTER, k, bold(13.5), TEXT, 100.0);
-        text(ui, pos2(r.left() + 110.0, r.center().y), Align2::LEFT_CENTER, what, body(13.5), SOFT, 400.0);
+        let r = line(ui, 46.0);
+        ui.painter().rect_filled(r.shrink2(vec2(0.0, 2.0)), 10, night(0.28));
+        keycap(ui, r.left_center() + vec2(54.0, 0.0), k);
+        text(ui, pos2(r.left() + 110.0, r.center().y), Align2::LEFT_CENTER, what, body(13.5), SOFT, r.width() - 126.0);
     }
-    head(ui, "Nightjar");
+
+}
+
+fn about(ui: &mut Ui) {
+    let tile = line(ui, 140.0);
+    glass(ui, tile, 20, night(0.34));
+    let pic = Rect::from_min_size(tile.min + vec2(24.0, 30.0), vec2(80.0, 80.0));
+    let id = super::chrome::logo_texture(ui);
+    picture(ui, pic, 40.0, Some(id), "");
+    text(ui, pic.right_center() + vec2(22.0, 0.0), Align2::LEFT_CENTER, t("Nightjar", "Nightjar"), bold(34.0), TEXT, tile.width() - 150.0);
+    ui.add_space(18.0);
     let r = line(ui, 60.0);
     text(ui, pos2(r.left() + 4.0, r.top() + 8.0), Align2::LEFT_CENTER, &t(format!("Version {}. Free and open source, MIT license.", env!("CARGO_PKG_VERSION")), format!("{} verzió. Ingyenes és nyílt forráskódú, MIT licenc.", env!("CARGO_PKG_VERSION"))), body(13.5), SOFT, r.width());
     if pill(ui, pos2(r.left() + 4.0, r.top() + 24.0), t("Source code", "Forráskód"), None, 34.0).clicked() {
@@ -75,8 +155,19 @@ pub fn draw(app: &mut App, ui: &mut Ui) {
     }
 }
 
+pub fn pick_folder(app: &mut App) {
+    if let Some(f) = crate::pick::folder() && !app.settings.folders.contains(&f) {
+        app.settings.folders.push(f);
+        app.save();
+        app.scan();
+    }
+}
+
 fn folders(app: &mut App, ui: &mut Ui) {
-    head(ui, t("Music folders", "Zenemappák"));
+    if app.settings.folders.is_empty() {
+        let r = line(ui, 66.0);
+        paragraph(ui, r.min + vec2(4.0, 4.0), t("Choose a folder to find music on this computer.", "Válassz egy mappát a gépen tárolt zenéidhez."), body(14.0), SOFT, r.width() - 10.0);
+    }
     let list = app.settings.folders.clone();
     let mut gone = None;
     for (i, f) in list.iter().enumerate() {
@@ -95,22 +186,18 @@ fn folders(app: &mut App, ui: &mut Ui) {
     }
     let r = line(ui, 44.0);
     let add = t("Add a folder", "Mappa hozzáadása");
-    if pill(ui, r.min + vec2(4.0, 6.0), add, None, 34.0).clicked()
-        && let Some(f) = crate::pick::folder()
-        && !app.settings.folders.contains(&f)
-    {
-        app.settings.folders.push(f);
-        app.save();
-        app.scan();
+    if pill(ui, r.min + vec2(4.0, 6.0), add, Some(app.mood.accent.c32()), 34.0).clicked() {
+        pick_folder(app);
     }
     if !list.is_empty() {
-        let w = text_width(ui, add, bold(13.0)) + 38.0;
+        let w = text_width(ui, add, bold(13.0)) + 42.0;
         if pill(ui, r.min + vec2(4.0 + w, 6.0), t("Look for new songs", "Új számok keresése"), None, 34.0).clicked() {
             app.scan();
         }
     }
     if let Some(n) = app.scanning {
-        text(ui, pos2(r.right() - 4.0, r.top() + 23.0), Align2::RIGHT_CENTER, &t(format!("{n} songs so far"), format!("eddig {n} szám")), body(13.0), SOFT, 200.0);
+        let r = line(ui, 36.0);
+        text(ui, pos2(r.right() - 4.0, r.top() + 16.0), Align2::RIGHT_CENTER, &t(format!("{n} songs so far"), format!("eddig {n} szám")), body(13.0), SOFT, 200.0);
     }
 }
 
@@ -131,28 +218,26 @@ fn step(ui: &Ui, r: Rect, n: usize, done: bool, [title, under]: [&str; 2], accen
 }
 
 fn field(ui: &mut Ui, r: Rect, name: &str, value: &mut String, hint: &str, secret: bool) -> bool {
-    ui.painter().rect_filled(r, 12, white(0.075));
+    glass(ui, r, 12, night(0.36));
     let inner = Rect::from_min_max(pos2(r.left() + 14.0, r.center().y - 9.0), pos2(r.right() - 14.0, r.center().y + 10.0));
     let res = child(ui, inner, name, |ui| {
         ui.add(egui::TextEdit::singleline(value).password(secret).frame(egui::Frame::NONE).margin(0.0).desired_width(inner.width()).font(body(13.5)).hint_text(egui::RichText::new(hint).color(FAINT)))
     });
-    if res.has_focus() {
-        ui.painter().rect_stroke(r, 12, egui::Stroke::new(1.5f32, white(0.35)), egui::StrokeKind::Inside);
-    }
+    field_ring(ui, r, 12, &res, hint);
     res.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
 }
 
 /// Everything goes through Spotify's own pages and its own player, so it takes a few steps, once.
 fn spotify(app: &mut App, ui: &mut Ui) {
-    head(ui, "Spotify Premium");
     let accent = app.mood.accent.c32();
-    let intro = line(ui, 46.0);
+    let intro = line(ui, 62.0);
     paragraph(ui, intro.min + vec2(4.0, 0.0), t("Set up once, in about five minutes. Songs play through Soloist, Spotify’s own player, so your account has to be Premium.", "Egyszer kell beállítani, nagyjából öt perc. A számok a Soloiston, a Spotify saját lejátszóján szólnak, ezért Premium fiók kell hozzá."), body(13.5), SOFT, intro.width() - 10.0);
     let gap = |ui: &mut Ui| ui.add_space(8.0);
 
     // 1: the library.
     let on = app.spotify.client.is_some();
-    let r = line(ui, if on { 72.0 } else { 194.0 });
+    let compact = ui.available_width() < 620.0;
+    let r = line(ui, if on { 88.0 } else if compact { 224.0 } else { 206.0 });
     if on {
         let who = if app.spotify.name.is_empty() { t("Connected", "Csatlakoztatva").into() } else { t(format!("Connected as {}", app.spotify.name), format!("Csatlakoztatva: {}", app.spotify.name)) };
         step(ui, r, 1, true, [t("Your library", "A könyvtárad"), &who], accent, 130.0);
@@ -177,9 +262,9 @@ fn spotify(app: &mut App, ui: &mut Ui) {
             ui.ctx().copy_text(nj_sources::spotify::REDIRECT_URI.into());
             app.say(t("Copied. Paste it as the Redirect URI.", "Kimásolva. Illeszd be Redirect URI-nak."), false);
         }
-        let f = Rect::from_min_size(pos2(x, y + 44.0), vec2(320.0, 36.0));
+        let f = Rect::from_min_size(pos2(x, y + 44.0), vec2((r.width() - 216.0).min(360.0), 36.0));
         let mut id = app.settings.client_id.clone();
-        let enter = field(ui, f, "client id", &mut id, "Client ID", false);
+        let enter = field(ui, f, "client id", &mut id, t("Client ID", "Client ID"), false);
         if id != app.settings.client_id {
             app.settings.client_id = id.trim().into();
             app.save();
@@ -202,7 +287,7 @@ fn spotify(app: &mut App, ui: &mut Ui) {
     gap(ui);
 
     // 2: the player.
-    let r = line(ui, 112.0);
+    let r = line(ui, if compact { 160.0 } else { 126.0 });
     let has = app.spotify.has_player;
     let about = t(
         "Soloist is made by Spotify and comes straight from them. By downloading it you accept Spotify’s Terms of Use. It uses about 60 MB while it plays, and Nightjar closes it after ten quiet minutes.",
@@ -227,7 +312,7 @@ fn spotify(app: &mut App, ui: &mut Ui) {
 
     // 3: its key.
     let key = app.spotify.has_key;
-    let r = line(ui, if key { 72.0 } else { 162.0 });
+    let r = line(ui, if key { 82.0 } else if compact { 184.0 } else { 158.0 });
     if key {
         step(ui, r, 3, true, [t("The player’s key", "A lejátszó kulcsa"), t("Saved by Soloist on this computer", "A Soloist elmentette ezen a gépen")], accent, 110.0);
         let label = t("Change", "Csere");
@@ -238,7 +323,7 @@ fn spotify(app: &mut App, ui: &mut Ui) {
     } else {
         let y = step(ui, r, 3, false, [t("The player’s key", "A lejátszó kulcsa"), t("On the same dashboard, open “Soloist API Key” and create one. It’s like a password: Nightjar hands it to Soloist and doesn’t keep it.", "Ugyanazon a felületen nyisd meg a „Soloist API Key” oldalt, és hozz létre egyet. Olyan, mint egy jelszó: a Nightjar átadja a Soloistnak, és nem tárolja.")], accent, 0.0) + 12.0;
         let x = r.left() + 62.0;
-        let f = Rect::from_min_size(pos2(x, y), vec2(320.0, 36.0));
+        let f = Rect::from_min_size(pos2(x, y), vec2((r.width() - 216.0).min(360.0), 36.0));
         let mut v = std::mem::take(&mut app.spotify.key_field);
         let enter = field(ui, f, "soloist key", &mut v, t("Paste the key", "Illeszd be a kulcsot"), true);
         app.spotify.key_field = v;
@@ -255,7 +340,7 @@ fn spotify(app: &mut App, ui: &mut Ui) {
     // 4: pairing.
     let phase = app.player.soloist_phase();
     let paired = matches!(phase, Some(Phase::Ready)) || app.demo;
-    let r = line(ui, if paired { 72.0 } else { 112.0 });
+    let r = line(ui, if paired { 82.0 } else if compact { 148.0 } else { 118.0 });
     let says = match &phase {
         Some(Phase::NeedsPairing) => t("Waiting. Open the Spotify app on your phone or this computer, tap the device icon, and pick “Nightjar”. Both have to be on the same network.", "Várakozás. Nyisd meg a Spotify appot a telefonodon vagy ezen a gépen, koppints az eszköz ikonra, és válaszd a „Nightjar”-t. Mindkettőnek ugyanazon a hálózaton kell lennie."),
         Some(Phase::Ready) => t("Paired. Spotify songs play right here.", "Párosítva. A Spotify számok itt szólnak."),

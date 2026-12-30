@@ -75,10 +75,11 @@ pub fn take(page: &str, file: &str, size: &str) {
         }
         let start = std::time::Instant::now();
         let out = ctx.run_ui(input, |ui| crate::shell::App::ui(&mut app, ui));
+        let laid_out = start.elapsed();
         let dirty = painter.paint(&mut buffer, pixels, &app.backdrop, out, &ctx);
         spent += start.elapsed();
         if std::env::var_os("TIMES").is_some() {
-            println!("frame {i}: {:.2} ms, {} areas, {:.0}%", start.elapsed().as_secs_f64() * 1e3, dirty.len(), dirty.iter().map(|r| r.area()).sum::<f32>() / buffer.len() as f32 * 100.0);
+            println!("frame {i}: {:.2} ms ({:.2} to lay out), {} areas, {:.0}%", start.elapsed().as_secs_f64() * 1e3, laid_out.as_secs_f64() * 1e3, dirty.len(), dirty.iter().map(|r| r.area()).sum::<f32>() / buffer.len() as f32 * 100.0);
         }
         std::thread::sleep(std::time::Duration::from_millis(25));
     }

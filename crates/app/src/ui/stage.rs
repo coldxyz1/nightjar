@@ -1,15 +1,12 @@
-//! Full screen. Six scenes for the song that's on. Press the arrows or the name to change them.
-
-use super::chrome;
-use super::hero::hills;
-use super::pages::{Sung, follow, lyric_line, rest};
-use super::widgets::*;
+//! The six cinema compositions share lyric timing, the transport and a thin
+//! progress edge. Only the parts of a scene that change need to be redrawn.
+use super::{chrome, light, room::{Sung, follow, lyric_line, rest}, widgets::*};
 use crate::app::App;
 use crate::icons;
 use crate::lang::t;
 use crate::theme::*;
-use egui::{Align2, Color32, Key, Modifiers, Pos2, Rect, Ui, pos2, vec2};
-use nj_core::{Lyrics, Track};
+use egui::{Align2, Color32, Key, Modifiers, Pos2, Rect, Stroke, Ui, Vec2, pos2, vec2};
+use nj_core::{Lyrics, Source, Track};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,306 +14,304 @@ pub const SCENES: usize = 6;
 
 fn name(i: usize) -> &'static str {
     match i {
-        0 => t("Moonrise", "Holdkelte"),
-        1 => t("Liner notes", "Lemezborító"),
-        2 => t("One line", "Egy sor"),
-        3 => t("Treetops", "Lombkorona"),
+        0 => t("Night flight", "Éji repülés"),
+        1 => t("Turntable", "Lemezjátszó"),
+        2 => t("Verse", "Versszak"),
+        3 => t("Record shelf", "Lemezpolc"),
         4 => t("Night clock", "Éjjeli óra"),
-        _ => t("Still", "Csend"),
+        _ => t("Artwork", "Borító"),
     }
 }
 
 struct Scene<'a> {
     all: Rect,
-    /// A unit that grows with the screen: 1 at 900 points high.
     k: f32,
     track: &'a Track,
     words: Option<Arc<Lyrics>>,
     line: Option<usize>,
     ms: u64,
+    at: f32,
     playing: bool,
+    tint: Color32,
 }
 
 pub fn draw(app: &mut App, ui: &mut Ui, all: Rect) {
-    let Some(track) = app.player.track().cloned() else { return super::set_stage(app, false) };
+    let Some(mut track) = app.player.track().cloned() else { return super::set_stage(app, false) };
+    if let Some(title) = &app.player.station_title {
+        track.artist = std::mem::replace(&mut track.title, title.clone());
+    }
     let now = app.player.now();
-    let (left, right) = ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::ArrowUp), i.consume_key(Modifiers::NONE, Key::ArrowDown)));
-    if left {
-        app.settings.scene = (app.settings.scene + SCENES - 1) % SCENES;
+    let (prev, next) = ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::ArrowUp), i.consume_key(Modifiers::NONE, Key::ArrowDown)));
+    let mut scene = app.settings.scene % SCENES;
+    if prev || next {
+        scene = (scene + if prev { SCENES - 1 } else { 1 }) % SCENES;
+        app.settings.scene = scene;
+        app.save();
     }
-    if right {
-        app.settings.scene = (app.settings.scene + 1) % SCENES;
-    }
-    // The sky drifts slowly. A new picture ten times a second is enough for that.
-    if now.playing && !app.demo {
-        app.drift = (ui.input(|i| i.time) * 10.0).floor() as f32 / 10.0;
-        ui.ctx().request_repaint_after(Duration::from_millis(100));
-    }
-    let words = app.lyrics.ready().cloned().flatten().filter(|l| l.synced);
+    let words = app.lyrics.ready().cloned().flatten().filter(|l| l.synced && !l.lines.is_empty());
+    let line = words.as_ref().and_then(|w| w.line_at(now.position_ms));
+    app.fonts.cover(ui.ctx(), &track.title);
+    app.fonts.cover(ui.ctx(), &track.artist);
     if let Some(w) = &words {
-        app.fonts.cover(&ui.ctx().clone(), &w.lines.iter().map(|l| l.text.as_str()).collect::<String>());
+        for l in w.lines.iter().skip(line.unwrap_or(0).saturating_sub(1)).take(3) { app.fonts.cover(ui.ctx(), &l.text); }
     }
     let s = Scene {
         all,
-        k: (all.height() / 900.0).min(all.width() / 1400.0).clamp(0.5, 2.4),
+        k: (all.height() / 900.0).min(all.width() / 1400.0).clamp(0.55, 1.8),
         track: &track,
-        line: words.as_ref().and_then(|w| w.line_at(now.position_ms)),
+        line,
         words,
         ms: now.position_ms,
+        at: (now.position_ms as f32 / now.duration_ms.max(1) as f32).clamp(0.0, 1.0),
         playing: now.playing,
+        tint: app.mood.accent.c32(),
     };
-    match app.settings.scene {
-        0 => moonrise(app, ui, &s),
-        1 => liner(app, ui, &s),
-        2 => one_line(app, ui, &s),
-        3 => treetops(app, ui, &s),
-        4 => night_clock(app, ui, &s),
-        _ => still(app, ui, &s),
+    light::mist(app, ui, all, 0, track.art.as_ref(), if scene == 2 { 0.70 } else { 0.54 });
+    let dim = match scene { 2 => 0.61, 4 => 0.70, _ => 0.52 };
+    ui.painter().rect_filled(all, 0, night(dim));
+    match scene {
+        0 => flight(app, ui, &s),
+        1 => turntable(app, ui, &s),
+        2 => verse(ui, &s),
+        3 => jackets(app, ui, &s),
+        4 => clock_face(app, ui, &s),
+        _ => artwork(app, ui, &s),
     }
-    if s.words.is_some() && !matches!(app.settings.scene, 4 | 5) {
-        follow(ui, now.playing);
+    if scene <= 3 && let Some(l) = s.words.as_ref().and_then(|w| s.line.and_then(|i| w.lines.get(i))) {
+        let moving = l.text.is_empty() && s.ms < l.end_ms
+            || l.words.iter().any(|w| w.start_ms <= s.ms + 80 && s.ms < w.end_ms);
+        follow(ui, s.playing && moving);
+    }
+    if now.duration_ms > 0 {
+        let rail = Rect::from_min_size(pos2(all.left(), all.bottom() - 3.0), vec2(all.width() * s.at, 3.0));
+        light::wash(ui, rail, 0.0, IRIS, s.tint);
+        if s.playing { ui.ctx().request_repaint_after(Duration::from_millis(135)); }
     }
     controls(app, ui, all);
 }
 
-/// Buttons that show up when the mouse moves.
 fn controls(app: &mut App, ui: &mut Ui, all: Rect) {
-    let still = ui.input(|i| i.pointer.time_since_last_movement());
-    let near = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| p.y > all.bottom() - 120.0 || p.y < all.top() + 70.0);
-    let show = (still < 2.6 || near) && !app.demo && ui.input(|i| i.pointer.hover_pos().is_some()) || app.toasts.iter().any(|t| t.bad);
+    let (still, pointer, tab) = ui.input(|i| (i.pointer.time_since_last_movement(), i.pointer.hover_pos(), i.key_pressed(Key::Tab)));
+    let near = pointer.is_some_and(|p| p.y > all.bottom() - 120.0 || p.y < all.top() + 70.0);
+    let show = (pointer.is_some() && (still < 2.6 || near)) || tab || ui.memory(|m| m.focused().is_some());
     if !show {
         ui.ctx().set_cursor_icon(egui::CursorIcon::None);
         return;
     }
-    ui.ctx().request_repaint_after(Duration::from_millis(300));
-    let w = 640.0f32.min(all.width() - 40.0);
-    let r = Rect::from_center_size(pos2(all.center().x, all.bottom() - 62.0), vec2(w, 76.0));
-    shadow(ui, r, 38, 34, Color32::from_black_alpha(120));
-    ui.painter().rect_filled(r, 38, Color32::from_rgba_unmultiplied(24, 25, 43, 225));
-    glass(ui, r, 38, Color32::TRANSPARENT);
-    chrome::transport(app, ui, pos2(r.center().x, r.center().y - 11.0), 18.0, 42.0, true);
-    seek_and_scene(app, ui, r);
-    if IconButton::new(icons::ARROWS_IN, t("Leave full screen (Esc)", "Kilépés a teljes képernyőből (Esc)")).color(TEXT).at(ui, pos2(all.right() - 40.0, all.top() + 38.0)).clicked() {
+    if !near && still < 2.6 && app.player.now().playing {
+        ui.ctx().request_repaint_after(Duration::from_secs_f32((2.61 - still).max(0.04)));
+    }
+    let r = Rect::from_center_size(pos2(all.center().x, all.bottom() - 62.0), vec2(716.0_f32.min(all.width() - 40.0), 80.0));
+    shadow(ui, r, 26, 34, Color32::from_black_alpha(120));
+    glass(ui, r, 26, night(0.90));
+    chrome::transport(app, ui, r.center() - vec2(0.0, 11.0), 18.0, 42.0, true);
+    let accent = app.mood.accent.c32();
+    chrome::seek_line(app, ui, Rect::from_center_size(r.center() + vec2(0.0, 22.0), vec2(224.0, 4.0)), accent);
+    let label = name(app.settings.scene % SCENES);
+    let w = text_width(ui, label, bold(13.0)) + 30.6;
+    if pill(ui, pos2(r.right() - w - 20.0, r.center().y - 17.0), label, None, 34.0)
+        .on_hover_text(t("Change scene with the up and down keys", "Nézetváltás a fel és le nyíllal")).clicked() {
+        app.settings.scene = (app.settings.scene % SCENES + 1) % SCENES;
+        app.save();
+    }
+    if let Some(track) = app.player.track().cloned() {
+        like(app, ui, &track, r.left_center() + vec2(38.0, 0.0));
+    }
+    if IconButton::new(icons::ARROWS_IN, t("Leave full screen (Esc)", "Kilépés a teljes képernyőből (Esc)"))
+        .color(TEXT).at(ui, pos2(all.right() - 40.0, all.top() + 38.0)).clicked() {
         super::set_stage(app, false);
     }
 }
 
-fn seek_and_scene(app: &mut App, ui: &mut Ui, r: Rect) {
-    let accent = app.mood.accent.c32();
-    chrome::seek_line(app, ui, Rect::from_center_size(pos2(r.center().x, r.center().y + 23.0), vec2(260.0, 4.0)), accent);
-    let label = name(app.settings.scene);
-    let w = text_width(ui, label, bold(13.0)) + 30.6;
-    if pill(ui, pos2(r.right() - w - 20.0, r.center().y - 17.0), label, None, 34.0).on_hover_text(t("Another scene (up and down keys)", "Másik jelenet (fel és le nyilak)")).clicked() {
-        app.settings.scene = (app.settings.scene + 1) % SCENES;
-        app.save();
-    }
-    let track = app.player.track().cloned();
-    if let Some(track) = track {
-        let liked = app.is_liked(&track);
-        let b = if liked { IconButton::new(icons::fill::HEART, t("Unlike", "Kedvelés visszavonása")).fill().color(accent) } else { IconButton::new(icons::HEART, t("Like", "Kedvelés")) };
-        if b.at(ui, pos2(r.left() + 40.0, r.center().y)).clicked() {
-            app.toggle_like(&track);
-        }
-    }
-}
-
-fn cover(app: &mut App, ui: &Ui, s: &Scene, r: Rect, radius: f32) {
-    let id = s.track.art.as_ref().and_then(|a| app.covers.get(ui.ctx(), a, r.width()));
+fn cover(app: &mut App, ui: &Ui, track: &Track, r: Rect, radius: f32) {
+    let id = track.art.as_ref().and_then(|a| app.covers.get(ui.ctx(), a, r.width()));
+    shadow(ui, r, radius as u8, 44, Color32::from_black_alpha(140));
     picture(ui, r, radius, id, icons::MUSIC_NOTES);
 }
 
-fn credit(ui: &Ui, s: &Scene, pos: Pos2, anchor: Align2, size: f32, width: f32) {
-    let down = if anchor.y() == egui::Align::Max { -1.0 } else { 0.0 };
-    text(ui, pos + vec2(0.0, down * size * 1.25), anchor, &s.track.title, bold(size), TEXT, width);
-    text(ui, pos + vec2(0.0, (1.0 + down) * size * 1.35), anchor, &s.track.artist, body(size * 0.72), SOFT, width);
+fn credit(ui: &Ui, s: &Scene, center: Pos2, width: f32) {
+    let large = s.k >= 1.2;
+    text(ui, center, Align2::CENTER_CENTER, &s.track.title, bold(if large { 32.0 } else { 24.0 }), TEXT, width);
+    text(ui, center + vec2(0.0, if large { 38.0 } else { 29.0 }), Align2::CENTER_CENTER, &s.track.artist,
+        body(if large { 20.0 } else { 16.0 }), SOFT, width);
 }
 
-/// The cover climbs over the horizon behind the words.
-fn moonrise(app: &mut App, ui: &mut Ui, s: &Scene) {
-    let k = s.k;
-    let now = app.player.now();
-    let at = if now.duration_ms > 0 { s.ms as f32 / now.duration_ms as f32 } else { 0.5 };
-    stars(ui, s.all, 90, 0.7);
-    let radius = 150.0 * k;
-    let base = s.all.bottom() - 90.0 * k;
-    let x = egui::lerp(s.all.left() + radius * 1.5..=s.all.right() - radius * 1.5, at);
-    let y = base - 40.0 * k - s.all.height() * 0.50 * (std::f32::consts::PI * (0.10 + 0.8 * at)).sin();
-    let disc = Rect::from_center_size(pos2(x, y), vec2(radius * 2.0, radius * 2.0));
-    halo(ui, disc, radius, 200, app.mood.accent.alpha(0.30));
-    cover(app, ui, s, disc, radius);
-    for (depth, (rise, wave, shade)) in [(150.0, 5.0, 0.42), (84.0, 8.0, 0.26)].into_iter().enumerate() {
-        let points: Vec<(Pos2, Color32)> = (0..=120)
-            .map(|i| {
-                let u = i as f32 / 120.0;
-                let h = 0.6 + 0.26 * (u * wave + depth as f32 * 2.0 + 0.6).sin() + 0.14 * (u * wave * 2.7 + depth as f32).sin();
-                (pos2(egui::lerp(s.all.left()..=s.all.right(), u), s.all.bottom() - rise * k * h - 20.0 * k), app.mood.right.mix(crate::color::Rgb(0.05, 0.055, 0.11), 1.0 - shade).c32())
-            })
-            .collect();
-        hills(ui, &points, s.all.bottom(), Color32::from_rgb(13, 14, 26));
-    }
-    if let Some(w) = &s.words {
-        // The current line and its neighbours, on the sky, away from the moon's height.
-        let font = bold(54.0 * k);
-        let width = s.all.width() * 0.74;
-        let top = s.all.top() + 90.0 * k;
-        let i = s.line.unwrap_or(0);
-        let l = &w.lines[i];
-        let x = s.all.center().x;
-        if l.text.is_empty() {
-            rest(ui, pos2(x - 38.0 * k, top + 40.0 * k), l, s.ms, 54.0 * k);
-        } else {
-            veil(ui, Rect::from_center_size(pos2(x, top + 60.0 * k), vec2(width * 0.9, 190.0 * k)));
-            let h = lyric_line(ui, pos2(x, top), l, s.line.map(|_| s.ms), &Sung { font, width, center: true, lit: TEXT, dim: white(0.45) });
-            if let Some(n) = w.lines.get(i + 1).filter(|n| !n.text.is_empty()) {
-                lyric_line(ui, pos2(x, top + h + 16.0 * k), n, None, &Sung { font: bold(28.0 * k), width, center: true, lit: TEXT, dim: white(0.45) });
-            }
-        }
-    }
-    credit(ui, s, pos2(s.all.left() + 56.0 * k, s.all.bottom() - 40.0 * k), Align2::LEFT_BOTTOM, 26.0 * k, s.all.width() * 0.5);
-}
-
-/// Darkens the sky a little behind words, with soft edges.
-fn veil(ui: &Ui, r: Rect) {
-    halo(ui, r.shrink(r.height() * 0.25), r.height() * 0.25, 220, Color32::from_rgba_unmultiplied(10, 11, 22, 120));
-}
-
-/// The cover on one page and the words on the other, set like a booklet.
-fn liner(app: &mut App, ui: &mut Ui, s: &Scene) {
-    let k = s.k;
-    let side = (s.all.height() * 0.66).min(s.all.width() * 0.42);
-    let pic = Rect::from_center_size(pos2(s.all.left() + s.all.width() * 0.27, s.all.center().y), vec2(side, side));
-    shadow(ui, pic, 10, 120, Color32::from_black_alpha(130));
-    cover(app, ui, s, pic, 10.0 * k);
-    let x = pic.right() + 80.0 * k;
-    let width = s.all.right() - x - 70.0 * k;
-    let accent = app.mood.accent;
-    let bottom = pic.bottom();
-    text(ui, pos2(x, bottom - 30.0 * k), Align2::LEFT_BOTTOM, &s.track.title, bold(22.0 * k), TEXT, width);
-    text(ui, pos2(x, bottom), Align2::LEFT_BOTTOM, &s.track.artist, body(17.0 * k), SOFT, width);
-    let Some(w) = &s.words else {
-        let g = ui.painter().layout(s.track.title.clone(), serif(78.0 * k), accent.c32(), width);
-        ui.painter().galley(pos2(x, pic.top()), g, TEXT);
-        return;
-    };
+/// Fit on a short type scale, keeping both surrounding lines clear of the active one.
+fn verse_block(ui: &mut Ui, s: &Scene, block: Rect, center: bool, italic: bool, big: bool) {
+    let lines = s.words.as_ref().map(|w| &w.lines);
     let i = s.line.unwrap_or(0);
-    let mut y = pic.top() + side * 0.10;
-    if let Some(b) = i.checked_sub(1).map(|b| &w.lines[b]).filter(|b| !b.text.is_empty()) {
-        let h = lyric_line(ui, pos2(x, y), b, None, &Sung { font: body(22.0 * k), width, center: false, lit: TEXT, dim: white(0.45) });
-        y += h + 22.0 * k;
-    } else {
-        y += 48.0 * k;
+    let current = lines.and_then(|v| v.get(i));
+    let shown = current.map_or(s.track.title.as_str(), |l| l.text.as_str());
+    let w = block.width() - 16.0;
+    let x = if center { block.center().x } else { block.left() + 8.0 };
+    let mid = block.center().y;
+    let align = if center { Align2::CENTER_CENTER } else { Align2::LEFT_CENTER };
+    let mut font = bold(24.0);
+    let mut height = 0.0;
+    let max_size = (if big { 88.0 } else { 56.0 }) * s.k;
+    for size in [96.0, 76.0, 60.0, 48.0, 38.0, 30.0, 24.0] {
+        if size > max_size && size > 24.0 { continue; }
+        font = if italic { serif(size) } else { bold(size) };
+        let mut job = egui::text::LayoutJob::simple(shown.to_owned(), font.clone(), TEXT, w);
+        for section in &mut job.sections { section.format.line_height = Some(size * 1.22); }
+        height = ui.painter().layout_job(job).size().y.max(size * 1.22);
+        if height < block.height() * 0.62 { break; }
     }
-    let l = &w.lines[i];
-    if l.text.is_empty() {
-        rest(ui, pos2(x + 8.0, y + 40.0 * k), l, s.ms, 60.0 * k);
-        y += 110.0 * k;
-    } else {
-        let h = lyric_line(ui, pos2(x, y), l, s.line.map(|_| s.ms), &Sung { font: serif(68.0 * k), width, center: false, lit: accent.c32(), dim: accent.alpha(0.36) });
-        y += h + 26.0 * k;
-    }
-    if let Some(n) = w.lines.get(i + 1).filter(|n| !n.text.is_empty())
-        && y < bottom - 110.0 * k
-    {
-        lyric_line(ui, pos2(x, y), n, None, &Sung { font: body(22.0 * k), width, center: false, lit: TEXT, dim: white(0.45) });
-    }
-}
-
-/// Nothing but the line that's being sung, as large as it fits.
-fn one_line(app: &mut App, ui: &mut Ui, s: &Scene) {
-    let k = s.k;
-    let width = s.all.width() - 180.0 * k;
-    let l = s.words.as_ref().map(|w| &w.lines[s.line.unwrap_or(0)]);
-    let accent = app.mood.accent;
-    match l {
-        Some(l) if l.text.is_empty() => rest(ui, s.all.center() - vec2(84.0 * k, 20.0 * k), l, s.ms, 120.0 * k),
-        l => {
-            let shown = l.map_or(&s.track.title, |l| &l.text);
-            let mut size = 190.0 * k;
-            let mut h;
-            loop {
-                let g = ui.painter().layout(shown.clone(), bold(size), TEXT, width);
-                h = g.size().y;
-                // One word on a line must not be broken, and it all has to fit.
-                let longest = shown.split_whitespace().max_by_key(|w| w.chars().count()).unwrap_or("");
-                if size < 40.0 * k || h < s.all.height() * 0.62 && text_width(ui, longest, bold(size)) < width {
-                    break;
-                }
-                size *= 0.9;
+    let y = mid - height * 0.5;
+    let small = if s.k < 0.85 { 16.0 } else { 22.0 };
+    let gap = small * 1.8;
+    let sung = Sung { font, width: w, center, lit: TEXT, dim: s.tint.lerp_to_gamma(Color32::from_rgb(113, 109, 151), 0.58) };
+    child(ui, block, "cinema verse", |ui| {
+        if let Some(l) = current {
+            if let Some(before) = lines.and_then(|v| i.checked_sub(1).and_then(|j| v.get(j))) {
+                text(ui, pos2(x, y - gap), align, &before.text, body(small), SOFT, w);
             }
-            let pos = pos2(s.all.left() + 90.0 * k, s.all.center().y - h / 2.0 - 20.0 * k);
-            let sung = Sung { font: bold(size), width, center: false, lit: TEXT, dim: accent.alpha(0.30) };
-            match l {
-                Some(l) => lyric_line(ui, pos, l, s.line.map(|_| s.ms), &sung),
-                None => {
-                    ui.painter().galley(pos, ui.painter().layout(shown.clone(), bold(size), TEXT, width), TEXT);
-                    0.0
-                }
-            };
+            if l.text.is_empty() {
+                let left = if center { x - sung.font.size * 0.7 } else { x + 12.0 };
+                rest(ui, pos2(left, mid), l, s.ms, sung.font.size);
+            } else {
+                lyric_line(ui, pos2(x, y), l, s.line.map(|_| s.ms), &sung);
+            }
+            if let Some(after) = lines.and_then(|v| v.get(i + 1)) {
+                text(ui, pos2(x, y + height + gap), align, &after.text, body(small), SOFT, w);
+            }
+        } else {
+            text(ui, pos2(x, mid - 12.0), align, shown, sung.font.clone(), TEXT, w);
+            text(ui, pos2(x, mid + sung.font.size * 0.8), align, &s.track.artist, body(small), SOFT, w);
         }
-    }
-    let pic = Rect::from_min_size(pos2(s.all.left() + 90.0 * k, s.all.bottom() - 116.0 * k), vec2(64.0 * k, 64.0 * k));
-    cover(app, ui, s, pic, 32.0 * k);
-    credit(ui, s, pos2(pic.right() + 18.0 * k, pic.top() + 8.0 * k), Align2::LEFT_TOP, 22.0 * k, width * 0.6);
+    });
 }
 
-/// The sound itself as a line of trees. Spotify's player keeps its sound to itself, so there the
-/// trees sway on their own.
-fn treetops(app: &mut App, ui: &mut Ui, s: &Scene) {
-    let k = s.k;
-    let real = app.player.has_spectrum();
-    let bars = if real { app.player.spectrum() } else { [0.0; nj_engine::BARS] };
-    let time = if s.playing { s.ms as f32 / 1000.0 } else { 0.0 };
-    let n = nj_engine::BARS;
-    let level = |i: usize| if real { bars[i] } else { 0.30 + 0.12 * (i as f32 * 0.5 + time * 0.5).sin() + 0.07 * (i as f32 * 1.3 - time * 0.33).sin() };
-    let base = s.all.bottom();
-    let radius = 170.0 * k;
-    let moon = Rect::from_center_size(pos2(s.all.center().x, s.all.center().y + 40.0 * k), vec2(radius * 2.0, radius * 2.0));
-    halo(ui, moon, radius, 200, app.mood.accent.alpha(0.30));
-    cover(app, ui, s, moon, radius);
-    // Low notes in the middle, high ones to both sides.
-    for (row, (height, shade)) in [(0.50, 0.50), (0.34, 0.24)].into_iter().enumerate() {
-        let count = n * 2;
-        let w = s.all.width() / count as f32;
-        for j in 0..count {
-            let from_mid = (j as f32 + 0.5 - n as f32).abs() - 0.5 + row as f32 * 1.5;
-            let v = level((from_mid.round() as usize).min(n - 1));
-            let h = (26.0 * k + v * s.all.height() * height) * if (j + row) % 2 == 0 { 1.0 } else { 0.86 };
-            let x = s.all.left() + (j as f32 + 0.5 + row as f32 * 0.5) * w;
-            let c = app.mood.left.mix(app.mood.accent, v * 0.5).mix(crate::color::Rgb(0.05, 0.055, 0.11), 1.0 - shade);
-            // A tree: narrow at the top, as wide as its place at the foot.
-            ui.painter().add(egui::Shape::convex_polygon(
-                vec![pos2(x, base - h), pos2(x + w * 0.34, base - h * 0.62), pos2(x + w * 0.62, base), pos2(x - w * 0.62, base), pos2(x - w * 0.34, base - h * 0.62)],
-                c.c32(),
-                egui::Stroke::NONE,
-            ));
-        }
+fn flight(app: &mut App, ui: &mut Ui, s: &Scene) {
+    let r = s.all;
+    let at = |u: f32, v: f32| r.min + vec2(u * r.width(), v * r.height());
+    stars(ui, r, 136, 0.95);
+    let path = Rect::from_min_max(at(0.0, 0.61), at(1.0, 1.0));
+    light::flight(ui, path, s.tint, Some(0.14 + s.at * 0.72));
+    let side = (r.width() * 0.32).min(r.height() * 0.52);
+    let jacket = Rect::from_center_size(at(0.254, 0.44), Vec2::splat(side));
+    halo(ui, jacket, 28.0, 146, s.tint.gamma_multiply(0.26));
+    cover(app, ui, s.track, jacket, 20.0);
+    if s.words.is_some() {
+        credit(ui, s, jacket.center_bottom() + vec2(0.0, 36.0 * s.k.max(0.85)), side + 45.0);
     }
-    credit(ui, s, pos2(s.all.center().x, s.all.top() + 64.0 * k), Align2::CENTER_TOP, 40.0 * k, s.all.width() * 0.8);
-    if s.playing {
-        ui.ctx().request_repaint_after(Duration::from_millis(if real { 33 } else { 60 }));
+    let block = Rect::from_min_max(at(0.47, 0.12), at(0.94, 0.78));
+    verse_block(ui, s, block, false, false, false);
+}
+
+fn turntable(app: &mut App, ui: &mut Ui, s: &Scene) {
+    let r = s.all;
+    let side = (r.width() * 0.43).min(r.height() * 0.74);
+    let disk = Rect::from_center_size(pos2(r.left() + r.width() * 0.28, r.center().y), Vec2::splat(side));
+    halo(ui, disk, side * 0.5, 120, s.tint.gamma_multiply(0.20));
+    light::vinyl(app, ui, disk, s.track.art.as_ref(), true);
+    light::arm(ui, disk, s.at, s.playing);
+    let x = r.left() + r.width() * 0.57;
+    let end = r.right() - r.width() * 0.06;
+    let block = Rect::from_min_max(pos2(x, disk.top()), pos2(end, disk.bottom() - 64.0 * s.k));
+    verse_block(ui, s, block, false, true, false);
+    if s.words.is_some() {
+        ui.painter().line_segment([pos2(x, block.bottom()), pos2(end, block.bottom())], Stroke::new(1.0f32, white(0.25)));
+        text(ui, pos2(x, block.bottom() + 20.0), Align2::LEFT_CENTER, &s.track.title, bold(18.0), TEXT, end - x);
+        text(ui, pos2(x, block.bottom() + 44.0), Align2::LEFT_CENTER, &s.track.artist, body(15.0), SOFT, end - x);
     }
 }
 
-fn night_clock(app: &mut App, ui: &mut Ui, s: &Scene) {
-    let k = s.k;
+fn verse(ui: &mut Ui, s: &Scene) {
+    let block = s.all.shrink2(vec2(s.all.width() * 0.11, s.all.height() * 0.16));
+    let c = block.center_top() - vec2(0.0, 12.0);
+    light::bird(ui, c, 42.0, s.tint);
+    verse_block(ui, s, block, true, true, true);
+    if s.words.is_some() {
+        let by = format!("{}   ·   {}", s.track.title, s.track.artist);
+        text(ui, block.center_bottom() + vec2(0.0, 12.0), Align2::CENTER_CENTER, &by, body(16.0), SOFT, block.width());
+    }
+}
+
+fn jackets(app: &mut App, ui: &mut Ui, s: &Scene) {
+    let r = s.all;
+    let side = (r.width() * 0.26).min(r.height() * 0.43);
+    let c = pos2(r.center().x, r.top() + r.height() * 0.345);
+    let upcoming = app.player.upcoming();
+    let mut neighbors = Vec::new();
+    for index in upcoming {
+        let track = &app.player.queue[index];
+        if track.art != s.track.art && !neighbors.iter().any(|t: &Track| t.art == track.art) {
+            neighbors.push(track.clone());
+            if neighbors.len() == 6 { break; }
+        }
+    }
+    for (i, track) in neighbors.iter().enumerate().rev() {
+        let depth = (i / 2 + 1) as f32;
+        let delta = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let pos = c + vec2(delta * side * (0.28 + depth * 0.43), 0.0);
+        let back = Rect::from_center_size(pos, Vec2::splat(side * (1.0 - depth * 0.13)));
+        cover(app, ui, track, back, 14.0);
+        ui.painter().rect_filled(back, 14, night(depth * 0.17));
+    }
+    let pic = Rect::from_center_size(c, Vec2::splat(side));
+    cover(app, ui, s.track, pic, 18.0);
+    if s.words.is_some() {
+        let label = Rect::from_min_size(pic.left_bottom() + vec2(8.0, -58.0), vec2(side - 16.0, 50.0));
+        glass(ui, label, 13, night(0.84));
+        text(ui, label.center() - vec2(0.0, 9.0), Align2::CENTER_CENTER, &s.track.title, bold(15.0), TEXT, label.width() - 14.0);
+        text(ui, label.center() + vec2(0.0, 10.0), Align2::CENTER_CENTER, &s.track.artist, body(13.0), SOFT, label.width() - 14.0);
+    }
+    let block = Rect::from_min_max(pos2(r.left() + r.width() * 0.08, pic.bottom() + 8.0), r.max - vec2(r.width() * 0.08, 32.0));
+    verse_block(ui, s, block, true, false, false);
+}
+
+fn clock_face(app: &mut App, ui: &mut Ui, s: &Scene) {
     let (h, m, sec) = local_time();
-    text(ui, s.all.center() - vec2(0.0, 50.0 * k), Align2::CENTER_CENTER, &format!("{h}:{m:02}"), bold(300.0 * k), app.mood.accent.c32(), s.all.width());
-    let pic = Rect::from_center_size(pos2(s.all.center().x, s.all.center().y + 190.0 * k), vec2(76.0 * k, 76.0 * k));
-    let w = text_width(ui, &s.track.title, bold(24.0 * k)).max(text_width(ui, &s.track.artist, body(17.3 * k))).min(s.all.width() * 0.5);
-    let pic = pic.translate(vec2(-(w + 20.0 * k) / 2.0, 0.0));
-    cover(app, ui, s, pic, 38.0 * k);
-    credit(ui, s, pos2(pic.right() + 20.0 * k, pic.top() + 10.0 * k), Align2::LEFT_TOP, 24.0 * k, w + 4.0);
-    ui.ctx().request_repaint_after(Duration::from_secs(61 - sec.min(60) as u64));
+    let r = s.all;
+    let x = r.left() + r.width() * 0.29;
+    let y = r.center().y;
+    stars(ui, r, 94, 0.98);
+    let time = format!("{h:02}:{m:02}");
+    let size = if s.k > 1.2 { 128.0 } else if s.k < 0.85 { 76.0 } else { 104.0 };
+    text(ui, pos2(x, y - 70.0 * s.k), Align2::CENTER_CENTER, &time, bold(size), TEXT, r.width() * 0.45);
+    let pic = Rect::from_center_size(pos2(x, y + 50.0 * s.k), Vec2::splat(72.0 * s.k));
+    cover(app, ui, s.track, pic, 12.0);
+    credit(ui, s, pos2(x, pic.bottom() + 28.0), r.width() * 0.42);
+    let next = app.player.upcoming();
+    let w = (r.width() * 0.36).min(580.0);
+    let card = Rect::from_center_size(pos2(r.left() + r.width() * 0.72, y), vec2(w, 340.0));
+    glass(ui, card, 24, night(0.36));
+    text(ui, card.min + vec2(26.0, 34.0), Align2::LEFT_CENTER, t("Up next", "Következik"), bold(20.0), s.tint, w - 52.0);
+    if next.is_empty() {
+        text(ui, card.center(), Align2::CENTER_CENTER, t("The queue is empty", "A sor üres"), body(16.0), SOFT, w - 40.0);
+    }
+    for (i, &index) in next.iter().take(4).enumerate() {
+        let tr = app.player.queue[index].clone();
+        let tile = Rect::from_min_size(card.min + vec2(24.0, 66.0 + 65.0 * i as f32), Vec2::splat(48.0));
+        let tex = tr.art.as_ref().and_then(|a| app.covers.get(ui.ctx(), a, 48.0));
+        picture(ui, tile, 10.0, tex, icons::MUSIC_NOTES);
+        text(ui, tile.right_center() + vec2(16.0, -10.0), Align2::LEFT_CENTER, &tr.title, bold(16.0), TEXT, w - 116.0);
+        text(ui, tile.right_center() + vec2(16.0, 12.0), Align2::LEFT_CENTER, &tr.artist, body(14.0), SOFT, w - 116.0);
+    }
+    if s.playing { ui.ctx().request_repaint_after(Duration::from_secs(61 - sec.min(60) as u64)); }
 }
 
-/// Only the cover, for looking at.
-fn still(app: &mut App, ui: &mut Ui, s: &Scene) {
-    let k = s.k;
-    let side = s.all.height() * 0.68;
-    let pic = Rect::from_center_size(s.all.center() - vec2(0.0, 36.0 * k), vec2(side, side));
-    halo(ui, pic, 20.0, 200, app.mood.accent.alpha(0.22));
-    cover(app, ui, s, pic, 18.0 * k);
-    credit(ui, s, pos2(s.all.center().x, pic.bottom() + 28.0 * k), Align2::CENTER_TOP, 24.0 * k, s.all.width() * 0.8);
+fn artwork(app: &mut App, ui: &mut Ui, s: &Scene) {
+    let r = s.all;
+    let side = (r.height() * 0.64).min(r.width() * 0.58);
+    let pic = Rect::from_center_size(r.center() - vec2(0.0, 44.0 * s.k), Vec2::splat(side));
+    if s.track.source != Source::Spotify && app.player.has_spectrum() {
+        let levels = app.player.spectrum();
+        let dx = r.width() * 0.9 / levels.len() as f32;
+        for (i, level) in levels.iter().enumerate() {
+            let x = r.left() + r.width() * 0.05 + (i as f32 + 0.5) * dx;
+            let h = 2.0 + level.clamp(0.0, 1.0) * r.height() * 0.58;
+            let bar = Rect::from_center_size(pos2(x, pic.center().y), vec2(dx * 0.52, h));
+            ui.painter().rect_filled(bar, 16, s.tint.gamma_multiply(0.32));
+        }
+        if s.playing { ui.ctx().request_repaint_after(Duration::from_millis(50)); }
+    } else {
+        stars(ui, r.shrink(24.0), 122, 1.0);
+    }
+    halo(ui, pic, 22.0, 142, s.tint.gamma_multiply(0.31));
+    cover(app, ui, s.track, pic, 20.0);
+    credit(ui, s, pic.center_bottom() + vec2(0.0, 40.0 * s.k.max(0.8)), side + 36.0);
 }
 
 fn local_time() -> (u16, u16, u16) {

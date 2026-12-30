@@ -152,6 +152,7 @@ fn load(art: &Art, px: u32, dir: &Path) -> Option<(ColorImage, Mood)> {
                     }
                     std::fs::read(p).ok()?
                 }
+                Art::Url(u) if u.starts_with("asset:") => crate::pictures::get(&u[6..])?.to_vec(),
                 Art::Url(u) => fetch(u, dir)?,
             };
             let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;

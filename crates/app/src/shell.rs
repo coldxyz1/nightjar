@@ -74,7 +74,9 @@ impl Painter {
         ctx: &Context,
     ) -> Vec<Rect> {
         let ppp = out.pixels_per_point;
-        let mut jobs = ctx.tessellate(out.shapes, ppp);
+        let clock = Instant::now();
+        let jobs = ctx.tessellate(out.shapes, ppp);
+        let t1 = clock.elapsed();
         let whole = Rect::from_min_size(Pos2::ZERO, Vec2::new(size[0] as f32, size[1] as f32));
         // A picture that's replaced under the same id leaves the shapes as they were.
         let replaced = out.textures_delta.set.iter().any(|(id, d)| {
@@ -89,18 +91,17 @@ impl Painter {
         self.size = size;
         self.backdrop_version = backdrop.version();
 
-        let clips: Vec<Rect> = jobs.iter().map(|j| j.clip_rect).collect();
+        let t2 = clock.elapsed();
         let mut textures = out.textures_delta;
         let free = std::mem::take(&mut textures.free);
         for r in &dirty {
             backdrop.fill(pixels, size, r);
-            let r = *r / ppp;
-            for (job, clip) in jobs.iter_mut().zip(&clips) {
-                let c = clip.intersect(r);
-                job.clip_rect = if c.is_positive() { c } else { Rect::ZERO };
-            }
             let mut target = BufferMutRef::new(bytemuck::cast_slice_mut(pixels), size[0], size[1]);
-            self.renderer.render(&mut target, &jobs, &textures, ppp);
+            if *r == whole {
+                self.renderer.render(&mut target, &jobs, &textures, ppp);
+            } else {
+                self.renderer.render(&mut target, &within(&jobs, *r / ppp), &textures, ppp);
+            }
             textures.set.clear();
         }
         if dirty.is_empty() && !textures.set.is_empty() || !free.is_empty() {
@@ -108,12 +109,48 @@ impl Painter {
             let mut none = [[0u8; 4]; 1];
             self.renderer.render(&mut BufferMutRef::new(&mut none, 1, 1), &[], &textures, ppp);
         }
-        for (job, clip) in jobs.iter_mut().zip(&clips) {
-            job.clip_rect = *clip;
+        if std::env::var_os("TIMES").is_some() {
+            let n: usize = jobs.iter().map(|j| if let Primitive::Mesh(m) = &j.primitive { m.indices.len() / 3 } else { 0 }).sum();
+            println!("  tessellate {:.2}, compare {:.2}, draw {:.2}, {} triangles", t1.as_secs_f64() * 1e3, (t2 - t1).as_secs_f64() * 1e3, (clock.elapsed() - t2).as_secs_f64() * 1e3, n);
         }
         self.before = jobs;
         dirty
     }
+}
+
+/// The part of a frame that touches an area.
+fn within(jobs: &[ClippedPrimitive], area: Rect) -> Vec<ClippedPrimitive> {
+    let mut out = Vec::new();
+    for job in jobs {
+        let clip = job.clip_rect.intersect(area);
+        let Primitive::Mesh(m) = &job.primitive else { continue };
+        if !clip.is_positive() {
+            continue;
+        }
+        let side = |p: Pos2| (p.x < clip.min.x) as u8 | ((p.x > clip.max.x) as u8) << 1 | ((p.y < clip.min.y) as u8) << 2 | ((p.y > clip.max.y) as u8) << 3;
+        let sides: Vec<u8> = m.vertices.iter().map(|v| side(v.pos)).collect();
+        let mut part = egui::Mesh::with_texture(m.texture_id);
+        // Where each kept corner went, plus one.
+        let mut place = vec![0u32; m.vertices.len()];
+        for t in m.indices.as_chunks::<3>().0 {
+            // All three corners beyond the same edge: no part of it can be inside.
+            if sides[t[0] as usize] & sides[t[1] as usize] & sides[t[2] as usize] != 0 {
+                continue;
+            }
+            for i in t {
+                let p = &mut place[*i as usize];
+                if *p == 0 {
+                    part.vertices.push(m.vertices[*i as usize]);
+                    *p = part.vertices.len() as u32;
+                }
+                part.indices.push(*p - 1);
+            }
+        }
+        if !part.indices.is_empty() {
+            out.push(ClippedPrimitive { clip_rect: clip, primitive: Primitive::Mesh(part) });
+        }
+    }
+    out
 }
 
 /// Compares two frames triangle by triangle and returns the areas that differ.

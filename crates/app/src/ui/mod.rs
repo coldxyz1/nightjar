@@ -3,6 +3,8 @@
 mod chrome;
 mod hero;
 mod lists;
+mod light;
+mod room;
 mod pages;
 mod popups;
 mod settings;
@@ -26,18 +28,35 @@ pub fn draw(app: &mut App, ui: &mut Ui) {
         return toasts(app, ui, all);
     }
     app.drift = 0.0;
-    let gap = 12.0;
-    let side = if app.settings.sidebar { 236.0 } else { 64.0 };
-    let left = Rect::from_min_max(all.min + vec2(gap, gap), pos2(all.left() + gap + side, all.bottom() - gap));
-    chrome::sidebar(app, ui, left);
-    let main = Rect::from_min_max(pos2(left.right() + gap, all.top()), all.max);
-    let top = Rect::from_min_max(main.min, pos2(main.right() - gap, main.top() + 64.0));
-    let body = Rect::from_min_max(pos2(main.left(), top.bottom()), main.max);
-    // The songs still to load when scrolling, and rows, need to know how much the bar hides.
-    let bar = Rect::from_min_max(pos2(main.left(), all.bottom() - gap - 76.0), pos2(all.right() - gap, all.bottom() - gap));
-    pages::draw(app, ui, body);
-    chrome::top_bar(app, ui, top);
-    chrome::player_bar(app, ui, bar);
+    let gap = if all.width() < 1050.0 { 10.0 } else { 16.0 };
+    let frame = all.shrink(gap);
+    let listening = app.page == Page::Lyrics && app.player.track().is_some();
+    let playing = app.player.track().is_some();
+    let bar = Rect::from_min_max(pos2(frame.left(), frame.bottom() - 80.0), frame.max);
+    let bottom = if playing { bar.top() - 12.0 } else { frame.bottom() };
+    let expanded = ui.data(|d| d.get_temp::<bool>(egui::Id::new("force wide"))).unwrap_or(false);
+    let width = if !app.settings.sidebar || (all.width() < 990.0 && !expanded) { 66.0 } else { (all.width() * 0.185).clamp(222.0, 284.0) };
+    let side = Rect::from_min_max(frame.min, pos2(frame.left() + width, bottom));
+    // Keep controls above the page in paint order. The page never continues behind the dock.
+    let mut surface = ui.new_child(egui::UiBuilder::new().max_rect(all).id_salt("surface"));
+    if app.popup == Some(Popup::Find) {
+        surface.disable();
+    }
+    if listening {
+        let r = Rect::from_min_max(frame.min, pos2(frame.right(), bottom));
+        room::draw(app, &mut surface, r);
+    } else {
+        chrome::sidebar(app, &mut surface, side);
+        let x = side.right() + gap;
+        let y = frame.top() + if all.height() < 680.0 { 50.0 } else { 56.0 };
+        let top = Rect::from_min_max(pos2(x, frame.top()), pos2(frame.right(), y));
+        let body = Rect::from_min_max(pos2(x, y), pos2(all.right(), bottom));
+        pages::draw(app, &mut surface, body);
+        chrome::top_bar(app, &mut surface, top);
+    }
+    if playing {
+        child(&mut surface, bar.expand(11.0), "dock", |ui| chrome::player_bar(app, ui, bar));
+    }
     popups::draw(app, ui, bar, all);
     toasts(app, ui, all);
 }
@@ -50,15 +69,20 @@ fn toasts(app: &mut App, ui: &mut Ui, all: Rect) {
         let g = ui.painter().layout(t.text.clone(), body(14.0), TEXT, width);
         let r = Rect::from_center_size(pos2(all.center().x, y - g.size().y / 2.0), g.size() + vec2(36.0, 22.0));
         shadow(ui, r, 14, 24, egui::Color32::from_black_alpha(120));
-        ui.painter().rect_filled(r, 14, egui::Color32::from_rgb(44, 46, 72));
+        glass(ui, r, 14, egui::Color32::from_rgb(31, 31, 64));
         if t.bad {
             ui.painter().rect_filled(Rect::from_min_size(r.min + vec2(8.0, 10.0), vec2(3.0, r.height() - 20.0)), 2, DANGER);
         }
         ui.painter().galley(r.min + vec2(18.0, 11.0), g, TEXT);
         y = r.top() - 10.0;
     }
-    if !app.toasts.is_empty() {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));
+    if !app.toasts.is_empty() && app.player.now().playing {
+        // One wake for expiry, no animation loop.
+        if let Some(wait) = app.toasts.iter().map(|t| {
+            std::time::Duration::from_millis(if t.bad { 7000 } else { 3500 }).saturating_sub(t.since.elapsed())
+        }).min() {
+            ui.ctx().request_repaint_after(wait);
+        }
     }
 }
 
@@ -75,7 +99,7 @@ fn keys(app: &mut App, ui: &mut Ui) {
         app.popup = if app.popup == Some(Popup::Find) { None } else { Some(Popup::Find) };
         app.find.clear();
         app.find_at = 0;
-        app.focus_search = true;
+        app.focus_search = app.popup.is_some();
     }
     if ctrl_f && !app.mini && !app.stage {
         app.popup = None;
@@ -87,11 +111,14 @@ fn keys(app: &mut App, ui: &mut Ui) {
     }
     if ctx.input(|i| i.key_pressed(Key::Escape)) {
         if app.popup.take().is_some() {
+            app.focus_search = false;
         } else if app.stage {
             set_stage(app, false);
         } else if app.mini {
             app.mini = false;
             app.ask(Ask::Mini(false));
+        } else if app.page == Page::Lyrics {
+            app.go_back();
         }
     }
     if ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra1)) {
@@ -100,7 +127,7 @@ fn keys(app: &mut App, ui: &mut Ui) {
     if ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra2)) {
         app.go_forward();
     }
-    if ctx.egui_wants_keyboard_input() {
+    if app.popup == Some(Popup::Find) || ctx.egui_wants_keyboard_input() {
         return;
     }
     let focused = ctx.memory(|m| m.focused().is_some());
@@ -132,7 +159,7 @@ fn keys(app: &mut App, ui: &mut Ui) {
         set_stage(app, !app.stage);
     }
     if act(Modifiers::NONE, Key::L) && !app.mini && !app.stage {
-        if app.page == Page::Lyrics { app.go_back() } else { app.go(Page::Lyrics) }
+        room::toggle(app, ui)
     }
 }
 
@@ -148,10 +175,10 @@ pub fn set_stage(app: &mut App, on: bool) {
 /// A short line in the middle of an empty page, with something to do about it.
 fn empty(ui: &mut Ui, area: Rect, icon_name: &str, title: &str, hint: &str, action: Option<(&str, egui::Color32)>) -> bool {
     let c = pos2(area.center().x, area.top() + (area.height() * 0.36).min(240.0));
-    ui.painter().text(c - vec2(0.0, 44.0), Align2::CENTER_CENTER, icon_name, icon(44.0), white(0.4));
+    ui.painter().text(c - vec2(0.0, 44.0), Align2::CENTER_CENTER, icon_name, icon(44.0), IRIS);
     text(ui, c, Align2::CENTER_CENTER, title, bold(20.0), TEXT, area.width());
     let g = ui.painter().layout_job({
-        let mut j = egui::text::LayoutJob::simple(hint.to_owned(), body(14.0), SOFT, 420.0);
+        let mut j = egui::text::LayoutJob::simple(hint.to_owned(), body(14.0), SOFT, 420.0_f32.min(area.width() - 32.0));
         j.halign = egui::Align::Center;
         j
     });

@@ -30,9 +30,10 @@ pub fn text_width(ui: &Ui, s: &str, font: FontId) -> f32 {
 pub fn glass(ui: &Ui, r: Rect, radius: u8, fill: Color32) {
     let p = ui.painter();
     p.rect_filled(r, radius, fill);
-    p.rect_stroke(r.shrink(0.5), radius, Stroke::new(1.0f32, white(0.075)), StrokeKind::Middle);
-    let inset = radius as f32;
-    p.line_segment([pos2(r.left() + inset, r.top() + 0.5), pos2(r.right() - inset, r.top() + 0.5)], Stroke::new(1.0f32, white(0.10)));
+    super::light::wash(ui, r.shrink(0.5), radius as f32, white(0.046), IRIS.gamma_multiply(0.018));
+    p.rect_stroke(r.shrink(0.5), radius, Stroke::new(1.0f32, white(0.13)), StrokeKind::Middle);
+    let inset = (radius as f32).min(r.width() / 2.0);
+    p.line_segment([pos2(r.left() + inset, r.top() + 0.5), pos2(r.right() - inset, r.top() + 0.5)], Stroke::new(1.0f32, white(0.14)));
 }
 
 pub fn shadow(ui: &Ui, r: Rect, radius: u8, blur: u8, color: Color32) {
@@ -62,7 +63,10 @@ pub fn stars(ui: &Ui, r: Rect, n: u32, low: f32) {
 
 pub fn focus_ring(ui: &Ui, r: &Response, radius: u8) {
     if r.has_focus() {
-        ui.painter().rect_stroke(r.rect.expand(2.0), radius.saturating_add(2), Stroke::new(2.0f32, TEXT), StrokeKind::Middle);
+        // A dark inner keyline keeps focus visible even on the pearl play button.
+        let outer = r.rect.shrink(1.0);
+        ui.painter().rect_stroke(outer.shrink(1.5), radius.saturating_sub(2), Stroke::new(2.0f32, INK), StrokeKind::Middle);
+        ui.painter().rect_stroke(outer, radius, Stroke::new(2.0f32, TEXT), StrokeKind::Middle);
     }
 }
 
@@ -103,7 +107,7 @@ impl<'a> IconButton<'a> {
         if res.hovered() {
             ui.painter().circle_filled(center, r.width() / 2.0, white(0.09));
         }
-        let size = if res.is_pointer_button_down_on() { self.size * 0.9 } else { self.size };
+        let size = self.size.round();
         let font = if self.fill { icon_fill(size) } else { icon(size) };
         ui.painter().text(center, Align2::CENTER_CENTER, self.icon, font, color);
         focus_ring(ui, &res, (r.width() / 2.0) as u8);
@@ -120,10 +124,14 @@ pub fn pill(ui: &mut Ui, min: Pos2, label: &str, on: Option<Color32>, height: f3
     let res = ui.interact(r, ui.id().with(("pill", label)), Sense::click());
     named(&res, WidgetType::Button, label);
     let radius = (height / 2.0) as u8;
-    match on {
-        Some(c) => ui.painter().rect_filled(r, radius, if res.hovered() { c.lerp_to_gamma(Color32::WHITE, 0.18) } else { c }),
-        None => ui.painter().rect_filled(r, radius, white(if res.hovered() { 0.15 } else { 0.08 })),
-    };
+    if let Some(c) = on {
+        let start = c.lerp_to_gamma(TEXT, if res.hovered() { 0.68 } else { 0.36 });
+        let end = c.lerp_to_gamma(IRIS, 0.46);
+        super::light::wash(ui, r, radius as f32, start, if res.hovered() { end.lerp_to_gamma(TEXT, 0.58) } else { end });
+        ui.painter().rect_stroke(r, radius, Stroke::new(1.0f32, white(0.32)), StrokeKind::Inside);
+    } else {
+        glass(ui, r, radius, if res.hovered() { white(0.13) } else { white(0.035) });
+    }
     text(ui, r.center(), Align2::CENTER_CENTER, label, font, if on.is_some() { INK } else { TEXT }, w);
     focus_ring(ui, &res, radius);
     res.on_hover_cursor(CursorIcon::PointingHand)
@@ -153,9 +161,11 @@ pub fn slider(ui: &mut Ui, r: Rect, name: &str, value: f32, color: Color32, step
     ui.painter().rect_filled(line, 3, white(0.16));
     let x = r.left() + r.width() * v;
     ui.painter().rect_filled(Rect::from_min_max(line.min, pos2(x.max(line.left() + 0.5), line.max.y)), 3, if active { color } else { color.gamma_multiply(0.9) });
+    let thumb = pos2(x, r.center().y);
     if active {
-        ui.painter().circle_filled(pos2(x, r.center().y), 6.5, Color32::WHITE);
+        ui.painter().circle_filled(thumb, 10.0, color.gamma_multiply(0.2));
     }
+    ui.painter().circle_filled(thumb, if active { 6.0 } else { 4.5 }, TEXT);
     focus_ring(ui, &res, 8);
     (new, res.on_hover_cursor(CursorIcon::PointingHand))
 }
@@ -164,7 +174,10 @@ pub fn switch(ui: &mut Ui, center: Pos2, name: &str, on: bool, color: Color32) -
     let r = Rect::from_center_size(center, vec2(42.0, 24.0));
     let res = ui.interact(r.expand(6.0), ui.id().with(("switch", name)), Sense::click());
     res.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, on, name));
-    let k = ui.ctx().animate_bool(res.id, on);
+    let k = if on { 1.0 } else { 0.0 };
+    if res.hovered() {
+        ui.painter().rect_filled(r.expand(4.0), 16, white(0.10));
+    }
     ui.painter().rect_filled(r, 12, white(0.16).lerp_to_gamma(color, k));
     let x = egui::lerp(r.left() + 12.0..=r.right() - 12.0, k);
     ui.painter().circle_filled(pos2(x, center.y), 8.5, if on { INK } else { TEXT });
@@ -182,30 +195,27 @@ pub fn picture(ui: &Ui, r: Rect, radius: f32, id: Option<egui::TextureId>, stand
         }
         None => {
             ui.painter().rect_filled(r, radius, white(0.08));
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, stand_in, icon(r.width() * 0.4), white(0.35));
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, stand_in, icon(if r.width() > 100.0 { 44.0 } else { 18.0 }), white(0.35));
         }
     }
+    ui.painter().rect_stroke(r, radius, Stroke::new(1.0f32, white(0.135)), StrokeKind::Inside);
 }
 
-/// Small moving bars that mark the song that's playing.
+/// A steady wing identifies the active track even without access to its audio.
 pub fn playing_mark(ui: &Ui, center: Pos2, color: Color32, moving: bool) {
-    let t = if moving { ui.input(|i| i.time) as f32 } else { 0.0 };
-    for i in 0..3 {
-        let k = if moving { 0.55 + 0.45 * (t * (5.0 + i as f32 * 1.3) + i as f32 * 2.0).sin() } else { 0.3 };
-        let h = 3.0 + 10.0 * k;
-        let x = center.x + (i as f32 - 1.0) * 5.0;
-        ui.painter().rect_filled(Rect::from_min_max(pos2(x - 1.5, center.y + 6.5 - h), pos2(x + 1.5, center.y + 6.5)), 1, color);
-    }
     if moving {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(90));
+        super::light::bird(ui, center, 22.0, color);
+    } else {
+        ui.painter().text(center, Align2::CENTER_CENTER, crate::icons::fill::PAUSE, icon_fill(14.0), color);
     }
 }
 
+/// A static waiting mark. The worker wakes the window when data arrives.
 pub fn spinner(ui: &Ui, center: Pos2, radius: f32, color: Color32) {
-    let t = ui.input(|i| i.time) as f32 * 5.0;
-    let points: Vec<Pos2> = (0..=16).map(|i| center + radius * Vec2::angled(t + i as f32 / 16.0 * 4.2)).collect();
-    ui.painter().add(egui::Shape::line(points, Stroke::new(2.0f32, color)));
-    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    for i in 0..3 {
+        ui.painter().circle_filled(center + vec2((i as f32 - 1.0) * radius * 0.8, 0.0),
+            radius * 0.22, color.gamma_multiply(0.52 + i as f32 * 0.23));
+    }
 }
 
 pub fn clock(ms: u64) -> String {
@@ -228,7 +238,37 @@ pub fn glide(ui: &Ui, id: Id, target: f32, seconds: f32) -> f32 {
         if (v - target).abs() > 400.0 { v = target; }
     }
     v += (target - v) * (1.0 - (-dt / seconds * 4.0).exp());
-    if (v - target).abs() < 0.3 { v = target } else { ui.ctx().request_repaint(); }
+    if (v - target).abs() < 0.3 { v = target } else { ui.ctx().request_repaint_after(std::time::Duration::from_millis(34)); }
     ui.data_mut(|d| d.insert_temp(id, (v, now)));
     v
+}
+
+pub fn field_ring(ui: &Ui, r: Rect, radius: u8, res: &Response, label: &str) {
+    named(res, WidgetType::TextEdit, label);
+    if res.has_focus() || ui.rect_contains_pointer(r) {
+        let color = if res.has_focus() { IRIS } else { white(0.32) };
+        ui.painter().rect_stroke(r, radius, Stroke::new(1.5f32, color), StrokeKind::Inside);
+    }
+}
+
+pub fn like(app: &mut crate::app::App, ui: &mut Ui, track: &nj_core::Track, at: Pos2) -> bool {
+    use crate::{icons, lang::t};
+    let heart = if app.is_liked(track) {
+        IconButton::new(icons::fill::HEART, t("Unlike", "Kedvelés visszavonása")).fill().color(ROSE)
+    } else {
+        IconButton::new(icons::HEART, t("Like", "Kedvelés"))
+    };
+    if heart.size(18.0).at(ui, at).clicked() {
+        app.toggle_like(track);
+        return true;
+    }
+    false
+}
+
+pub fn keycap(ui: &Ui, center: Pos2, label: &str) {
+    let w = text_width(ui, label, body(12.0)) + 15.0;
+    let r = Rect::from_center_size(center, vec2(w, 22.0));
+    ui.painter().rect_filled(r, 6, white(0.055));
+    ui.painter().rect_stroke(r, 6, Stroke::new(1.0f32, white(0.12)), StrokeKind::Inside);
+    text(ui, center, Align2::CENTER_CENTER, label, body(12.0), SOFT, w);
 }

@@ -1,4 +1,4 @@
-//! The evening sky behind everything: dark above, lit from below by the colours of the cover.
+//! The evening sky behind everything: a cool base, veils of aurora and two pools of light from the cover.
 //!
 //! It's worked out on a coarse grid and stretched over the window while drawing, so it takes a few
 //! kilobytes instead of a picture as large as the screen.
@@ -43,8 +43,9 @@ impl Backdrop {
         }
         self.key = Some(look);
         self.version += 1;
-        let night = Rgb(0.047, 0.055, 0.098);
-        let dusk = Rgb(0.075, 0.082, 0.141);
+        let night = Rgb(0.062, 0.078, 0.18);
+        let blue = Rgb(0.16, 0.25, 0.51);
+        let violet = Rgb(0.34, 0.20, 0.59);
         let (s, c) = (look.drift * 0.23).sin_cos();
         let s2 = (look.drift * 0.17 + 1.3).sin();
         for y in 0..H {
@@ -55,13 +56,14 @@ impl Backdrop {
                     let d = ((u - cx) / rx).powi(2) + ((v - cy) / ry).powi(2);
                     (-d * 1.6).exp()
                 };
-                let a = light(0.16 + 0.07 * s, 1.08, 0.55, 0.62 + 0.06 * c) * look.glow;
-                let b = light(0.88 + 0.06 * c, 1.02, 0.5, 0.75 + 0.06 * s2) * look.glow;
-                let top = light(0.72 + 0.05 * s2, -0.25, 0.5, 0.5) * look.glow * 0.35;
-                let mut p = night.mix(dusk, v);
-                p = p.mix(look.left, a.min(0.92));
-                p = p.mix(look.right, b.min(0.92));
-                p = p.mix(look.right, top);
+                let curve = 0.36 + 0.23 * (4.6 * u + 0.16 * s).cos() - u * 0.22;
+                let curtain = (-((v - curve) / 0.34).powi(2)).exp()
+                    * (0.76 + 0.15 * (14.0 * u + v + s).sin() + 0.09 * (23.0 * u - 2.0 * v).cos());
+                let mut p = night.mix(blue, 0.15 + 0.45 * light(0.13, 0.32, 0.59, 0.84));
+                p = p.mix(violet, 0.46 * light(0.7, 0.18, 0.56, 0.8) + 0.18 * curtain);
+                p = p.mix(look.left, 0.49 * look.glow * light(0.32 + s * 0.06, 0.88, 0.6, 0.63));
+                p = p.mix(look.right, 0.53 * look.glow * light(0.91, 0.46 + s2 * 0.08, 0.52, 0.62));
+                p = p.mix(blue, 0.35 * light(0.97, 1.0, 0.6, 0.44 + c * 0.05));
                 self.grid[y * W + x] = [p.0, p.1, p.2].map(|k| (k.clamp(0.0, 1.0) * 255.0 * 256.0) as u16);
             }
         }

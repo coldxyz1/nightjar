@@ -1,7 +1,7 @@
 //! What opens over the page: equalizer, sleep timer, and Ctrl+K.
 
 use super::pages::{matches, plain};
-use super::widgets::*;
+use super::{light, widgets::*};
 use crate::app::{App, Page, Popup};
 use crate::icons;
 use crate::lang::t;
@@ -14,8 +14,8 @@ pub fn draw(app: &mut App, ui: &mut Ui, bar: Rect, all: Rect) {
     let Some(p) = app.popup else { return };
     match p {
         Popup::Find => find(app, ui, all),
-        Popup::Equalizer => over(app, ui, bar, vec2(472.0, 318.0), equalizer),
-        Popup::Sleep => over(app, ui, bar, vec2(264.0, 292.0), sleep),
+        Popup::Equalizer => over(app, ui, bar, vec2(576.0, 366.0), equalizer),
+        Popup::Sleep => over(app, ui, bar, vec2(304.0, 296.0), sleep),
     }
 }
 
@@ -24,19 +24,20 @@ fn over(app: &mut App, ui: &mut Ui, bar: Rect, size: egui::Vec2, add: impl FnOnc
     let at = app.popup.and_then(|p| ui.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new(("popup at", p as u8))))).unwrap_or(bar.center());
     let x = (at.x - size.x / 2.0).clamp(bar.left(), bar.right() - size.x);
     let r = Rect::from_min_size(pos2(x, bar.top() - size.y - 12.0), size);
-    ui.interact(r, ui.id().with("popup"), Sense::click_and_drag());
+    ui.interact(r, ui.id().with("popup"), Sense::CLICK | Sense::DRAG);
     panel(ui, r);
     let pressed = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
     if pressed.is_some_and(|p| !r.contains(p) && !bar.contains(p)) {
         app.popup = None;
         return;
     }
-    add(app, ui, r);
+    child(ui, r, "popover", |ui| add(app, ui, r));
 }
 
 fn panel(ui: &Ui, r: Rect) {
     shadow(ui, r, 22, 44, Color32::from_black_alpha(150));
-    ui.painter().rect_filled(r, 22, Color32::from_rgb(31, 33, 54));
+    ui.painter().rect_filled(r, 22, Color32::from_rgba_unmultiplied(22, 23, 49, 249));
+    light::wash(ui, r, 22.0, IRIS.gamma_multiply(0.10), ICE.gamma_multiply(0.035));
     glass(ui, r, 22, Color32::TRANSPARENT);
 }
 
@@ -50,9 +51,9 @@ const PRESETS: [(&str, &str, [f32; 10]); 7] = [
     ("Small speakers", "Kis hangszóró", [-6.0, 1.0, 4.5, 3.5, 1.5, 0.0, 1.0, 2.0, 2.0, 1.0]),
 ];
 
-fn equalizer(app: &mut App, ui: &mut Ui, r: Rect) {
+pub(super) fn equalizer(app: &mut App, ui: &mut Ui, r: Rect) {
     let accent = app.mood.accent.c32();
-    text(ui, r.min + vec2(24.0, 32.0), Align2::LEFT_CENTER, t("Equalizer", "Hangszínszabályzó"), bold(17.0), TEXT, 200.0);
+    text(ui, r.min + vec2(24.0, 32.0), Align2::LEFT_CENTER, t("Equalizer", "Hangszínszabályzó"), bold(19.0), TEXT, r.width() - 112.0);
     let mut changed = false;
     if switch(ui, pos2(r.right() - 46.0, r.top() + 32.0), t("Equalizer", "Hangszínszabályzó"), app.settings.eq_on, accent) {
         app.settings.eq_on = !app.settings.eq_on;
@@ -60,10 +61,10 @@ fn equalizer(app: &mut App, ui: &mut Ui, r: Rect) {
     }
     let mut x = r.left() + 24.0;
     let mut y = r.top() + 58.0;
-    for (en, hu, gains) in PRESETS {
+    for (index, (en, hu, gains)) in PRESETS.into_iter().enumerate() {
         let name = t(en, hu);
         let w = text_width(ui, name, bold(13.0)) + 27.0;
-        if x + w > r.right() - 20.0 {
+        if (index == 4 && r.width() < 686.0) || x + w > r.right() - 20.0 {
             x = r.left() + 24.0;
             y += 36.0;
         }
@@ -76,7 +77,25 @@ fn equalizer(app: &mut App, ui: &mut Ui, r: Rect) {
         x += w + 6.0;
     }
     // The curve, with a handle for each band.
-    let plot = Rect::from_min_max(pos2(r.left() + 40.0, r.top() + 142.0), pos2(r.right() - 40.0, r.bottom() - 58.0));
+    let plot = Rect::from_min_max(pos2(r.left() + 43.0, y + 66.0), pos2(r.right() - 43.0, r.bottom() - 72.0));
+    let graph = plot.expand2(vec2(24.0, 12.0));
+    ui.painter().rect_filled(graph, 14, night(0.24));
+    for f in [0.0, 0.25, 0.75, 1.0] {
+        let y = plot.top() + f * plot.height();
+        ui.painter().line_segment([pos2(graph.left() + 8.0, y), pos2(graph.right() - 8.0, y)], egui::Stroke::new(1.0f32, white(0.06)));
+    }
+    if app.player.now().playing && app.player.has_spectrum()
+        && app.player.track().is_some_and(|t| t.source != Source::Spotify) && ui.is_rect_visible(graph) {
+        let bars = app.player.spectrum();
+        let stride = plot.width() / bars.len() as f32;
+        for (i, level) in bars.iter().enumerate() {
+            let h = level.clamp(0.0, 1.0) * plot.height();
+            let x = plot.left() + i as f32 * stride;
+            let bar = Rect::from_min_size(pos2(x, plot.bottom() - h), vec2(stride * 0.64, h));
+            ui.painter().rect_filled(bar, 3, accent.gamma_multiply(0.14));
+        }
+        ui.ctx().request_repaint_after(Duration::from_millis(50));
+    }
     let live = app.settings.eq_on;
     let color = if live { accent } else { FAINT };
     ui.painter().line_segment([plot.left_center() - vec2(14.0, 0.0), plot.right_center() + vec2(14.0, 0.0)], egui::Stroke::new(1.0f32, white(0.12)));
@@ -86,8 +105,12 @@ fn equalizer(app: &mut App, ui: &mut Ui, r: Rect) {
             let u = k as f32 / 10.0;
             let i = (u as usize).min(8);
             let f = u - i as f32;
-            let f = f * f * (3.0 - 2.0 * f);
-            let g = app.settings.eq[i] * (1.0 - f) + app.settings.eq[i + 1] * f;
+            let a = app.settings.eq[i];
+            let b = app.settings.eq[i + 1];
+            let da = (b - app.settings.eq[i.saturating_sub(1)]) * 0.5;
+            let db = (app.settings.eq[(i + 2).min(9)] - a) * 0.5;
+            let blend = f * f * (3.0 - 2.0 * f);
+            let g = (a + (b - a) * blend + f * (1.0 - f) * ((1.0 - f) * da - f * db)).clamp(-12.0, 12.0);
             (pos2(egui::lerp(plot.left()..=plot.right(), u / 9.0), place(0, g).y), color.gamma_multiply(0.28))
         })
         .collect();
@@ -99,7 +122,7 @@ fn equalizer(app: &mut App, ui: &mut Ui, r: Rect) {
         let c = place(i, app.settings.eq[i]);
         let col = Rect::from_center_size(pos2(c.x, plot.center().y), vec2(34.0, plot.height() + 24.0));
         let res = ui.interact(col, ui.id().with(("band", i)), Sense::click_and_drag());
-        let name = format!("{label} Hz");
+        let name = t(format!("{hz} Hz"), format!("{hz} Hz"));
         res.widget_info(|| WidgetInfo::slider(true, app.settings.eq[i] as f64, &name));
         if (res.dragged() || res.clicked())
             && let Some(p) = res.interact_pointer_pos()
@@ -107,6 +130,10 @@ fn equalizer(app: &mut App, ui: &mut Ui, r: Rect) {
             let g = ((plot.center().y - p.y) / (plot.height() / 2.0) * 12.0).clamp(-12.0, 12.0);
             app.settings.eq[i] = if g.abs() < 0.6 { 0.0 } else { (g * 2.0).round() / 2.0 };
             app.settings.eq_on = true;
+            changed = true;
+        }
+        if res.double_clicked() {
+            app.settings.eq[i] = 0.0;
             changed = true;
         }
         if res.has_focus() {
@@ -119,15 +146,18 @@ fn equalizer(app: &mut App, ui: &mut Ui, r: Rect) {
             }
         }
         let hot = res.hovered() || res.dragged() || res.has_focus();
-        ui.painter().circle_filled(c, if hot { 7.5 } else { 5.5 }, if hot { Color32::WHITE } else { color });
-        if hot {
-            text(ui, c - vec2(0.0, 18.0), Align2::CENTER_CENTER, &format!("{:+.1} dB", app.settings.eq[i]), bold(11.5), TEXT, 60.0);
-        }
-        text(ui, pos2(c.x, plot.bottom() + 20.0), Align2::CENTER_CENTER, &label, body(11.0), FAINT, 40.0);
-        res.on_hover_cursor(CursorIcon::PointingHand);
+        halo(ui, Rect::from_center_size(c, vec2(12.0, 12.0)), 6.0, 12, color.gamma_multiply(0.42));
+        ui.painter().circle_filled(c, if hot { 7.0 } else { 5.0 }, if hot { Color32::WHITE } else { color });
+        ui.painter().circle_stroke(c, 5.0, egui::Stroke::new(1.0f32, TEXT));
+        focus_ring(ui, &res, 8);
+        let gain = app.settings.eq[i];
+        let value = if gain == 0.0 { "0".to_owned() } else { format!("{gain:+.1}") };
+        text(ui, pos2(c.x, plot.top() - 21.0), Align2::CENTER_CENTER, &value, bold(12.0), if hot { TEXT } else { SOFT }, 42.0);
+        text(ui, pos2(c.x, plot.bottom() + 26.0), Align2::CENTER_CENTER, &label, body(12.0), SOFT, 40.0);
+        res.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(t(format!("{hz} Hz  ·  {gain:+.1} dB"), format!("{hz} Hz  ·  {gain:+.1} dB")));
     }
     let note = t("Works on your files, Audius and radio. Spotify plays through its own player.", "A saját fájlokra, az Audiusra és a rádióra hat. A Spotify a saját lejátszóján szól.");
-    text(ui, pos2(r.center().x, r.bottom() - 18.0), Align2::CENTER_CENTER, note, body(11.5), FAINT, r.width() - 30.0);
+    text(ui, pos2(r.center().x, r.bottom() - 18.0), Align2::CENTER_CENTER, note, body(12.0), FAINT, r.width() - 30.0);
     if changed {
         app.player.set_eq(app.settings.eq_on, app.settings.eq);
         app.save();
@@ -136,22 +166,25 @@ fn equalizer(app: &mut App, ui: &mut Ui, r: Rect) {
 
 fn sleep(app: &mut App, ui: &mut Ui, r: Rect) {
     let accent = app.mood.accent.c32();
-    text(ui, r.min + vec2(22.0, 30.0), Align2::LEFT_CENTER, t("Sleep timer", "Elalvási időzítő"), bold(17.0), TEXT, 200.0);
+    let c = r.min + vec2(36.0, 39.0);
+    halo(ui, Rect::from_center_size(c, vec2(28.0, 28.0)), 14.0, 24, IRIS.gamma_multiply(0.46));
+    ui.painter().text(c, Align2::CENTER_CENTER, icons::MOON, icon(28.0), IRIS);
+    text(ui, r.min + vec2(66.0, 28.0), Align2::LEFT_CENTER, t("Sleep timer", "Elalvási időzítő"), bold(18.0), TEXT, 214.0);
     let left = app.sleep_at.map(|a| a.saturating_duration_since(Instant::now()).as_secs().div_ceil(60));
     let status = match (left, &app.sleep_after) {
         (Some(m), _) => t(format!("Pauses in {m} min"), format!("{m} perc múlva megáll")),
         (None, Some(_)) => t("Pauses after this song", "Megáll a szám végén").into(),
         _ => t("Pauses the music for you", "Megállítja helyetted a zenét").into(),
     };
-    text(ui, r.min + vec2(22.0, 53.0), Align2::LEFT_CENTER, &status, body(13.0), SOFT, 220.0);
-    let mut y = r.top() + 74.0;
+    text(ui, r.min + vec2(66.0, 51.0), Align2::LEFT_CENTER, &status, body(13.0), SOFT, 220.0);
+    let mut y = r.top() + 80.0;
     let mut row = |app: &mut App, ui: &mut Ui, name: &str, on: bool| -> bool {
-        let line = Rect::from_min_size(pos2(r.left() + 10.0, y), vec2(r.width() - 20.0, 34.0));
-        y += 34.0;
+        let line = Rect::from_min_size(pos2(r.left() + 10.0, y), vec2(r.width() - 20.0, 38.0));
+        y += 40.0;
         let res = ui.interact(line, ui.id().with(("sleep", name)), Sense::click());
         named(&res, WidgetType::Button, name);
-        if res.hovered() {
-            ui.painter().rect_filled(line, 10, white(0.07));
+        if res.hovered() || on {
+            glass(ui, line, 10, accent.gamma_multiply(if res.hovered() { 0.16 } else { 0.075 }));
         }
         text(ui, line.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, name, body(14.0), if on { accent } else { TEXT }, 200.0);
         if on {
@@ -190,9 +223,13 @@ enum Hit {
 
 /// Type a few letters, press Enter, and it plays.
 fn find(app: &mut App, ui: &mut Ui, all: Rect) {
-    let veil = ui.interact(all, ui.id().with("veil"), Sense::click());
-    ui.painter().rect_filled(all, 0, night(0.55));
+    app.fonts.cover(ui.ctx(), "↑↓");
+    let veil = ui.interact(all, ui.id().with("veil"), Sense::CLICK);
+    let art = app.player.track().and_then(|t| t.art.clone());
+    light::mist(app, ui, all, 0, art.as_ref(), 0.30);
+    ui.painter().rect_filled(all, 0, night(0.68));
     if veil.clicked() {
+        app.focus_search = false;
         app.popup = None;
         return;
     }
@@ -202,7 +239,7 @@ fn find(app: &mut App, ui: &mut Ui, all: Rect) {
         (Page::Home, icons::HOUSE, t("Home", "Kezdőlap")),
         (Page::Liked, icons::HEART, t("Liked songs", "Kedvelt számok")),
         (Page::Files, icons::FOLDER, t("On this computer", "Ezen a gépen")),
-        (Page::Audius, icons::GLOBE_SIMPLE, "Audius"),
+        (Page::Audius, icons::GLOBE_SIMPLE, t("Audius", "Audius")),
         (Page::Radio, icons::RADIO, t("Radio", "Rádió")),
         (Page::Queue, icons::QUEUE, t("Up next", "Következik")),
         (Page::Lyrics, icons::MICROPHONE_STAGE, t("Lyrics", "Dalszöveg")),
@@ -212,13 +249,21 @@ fn find(app: &mut App, ui: &mut Ui, all: Rect) {
         hits.extend(app.settings.recent.iter().take(5).cloned().map(Hit::Song));
         hits.extend(pages.into_iter().take(3).map(|(p, i, n)| Hit::Go(p, i, n)));
     } else {
-        let mut lists: Vec<Collection> = app.spotify.playlists.ready().into_iter().flatten().cloned().collect();
-        lists.extend(app.spotify.albums.ready().into_iter().flatten().cloned());
-        lists.extend(app.local_albums());
-        hits.extend(lists.into_iter().filter(|c| plain(&c.title).contains(&q)).take(3).map(Hit::List));
+        let lists = app.spotify.playlists.ready().into_iter().flatten().chain(app.spotify.albums.ready().into_iter().flatten());
+        hits.extend(lists.filter(|c| plain(&c.title).contains(&q)).take(3).cloned().map(Hit::List));
+        let local = super::lists::album_index(app, ui);
+        for &i in local.iter() {
+            if hits.len() == 3 { break; }
+            if plain(&app.files[i].album).contains(&q) {
+                hits.push(Hit::List(super::lists::album_at(app, i)));
+            }
+        }
         let mut seen = std::collections::HashSet::new();
-        let songs = app.files.iter().chain(&app.spotify.liked).chain(&app.settings.recent).chain(app.audius.ready().into_iter().flatten());
+        let songs = app.files.iter().chain(&app.settings.liked).chain(&app.spotify.liked)
+            .chain(&app.settings.recent).chain(app.audius.ready().into_iter().flatten())
+            .chain(app.radio.ready().into_iter().flatten());
         for t in songs.filter(|t| matches(t, &q)) {
+            if hits.len() == 7 { break; }
             if hits.len() < 7 && seen.insert((plain(&t.title), plain(&t.artist))) {
                 hits.push(Hit::Song(t.clone()));
             }
@@ -226,18 +271,35 @@ fn find(app: &mut App, ui: &mut Ui, all: Rect) {
         hits.extend(pages.into_iter().filter(|p| plain(p.2).contains(&q)).take(2).map(|(p, i, n)| Hit::Go(p, i, n)));
         hits.push(Hit::Everywhere);
     }
-    let w = (all.width() - 80.0).min(600.0);
-    let h = 70.0 + hits.len() as f32 * 54.0 + 12.0;
-    let r = Rect::from_min_size(pos2(all.center().x - w / 2.0, all.top() + (all.height() * 0.13).max(40.0)), vec2(w, h));
-    ui.interact(r, ui.id().with("find panel"), Sense::click());
+    let w = (all.width() - 64.0).min(596.0);
+    let row_h = if all.height() < 680.0 { 46.0 } else { 54.0 };
+    let max = ((all.height() - 148.0) / row_h).floor().max(2.0) as usize;
+    if hits.len() > max {
+        let last = hits.pop().unwrap();
+        hits.truncate(max - 1);
+        hits.push(last);
+    }
+    let h = 114.0 + hits.len() as f32 * row_h;
+    let top = ((all.height() - h) * 0.36).clamp(12.0, all.height() * 0.17);
+    let r = Rect::from_min_size(pos2(all.center().x - w / 2.0, all.top() + top), vec2(w, h));
+    ui.interact(r, ui.id().with("find panel"), Sense::CLICK | Sense::DRAG);
+    halo(ui, r, 22.0, 70, IRIS.gamma_multiply(0.15));
     panel(ui, r);
-    ui.painter().text(pos2(r.left() + 32.0, r.top() + 34.0), Align2::CENTER_CENTER, icons::MAGNIFYING_GLASS, icon(20.0), SOFT);
+    let field = Rect::from_min_max(r.min + vec2(12.0, 12.0), pos2(r.right() - 12.0, r.top() + 58.0));
+    glass(ui, field, 14, night(0.42));
+    ui.painter().text(pos2(r.left() + 36.0, r.top() + 35.0), Align2::CENTER_CENTER, icons::MAGNIFYING_GLASS, icon(20.0), SOFT);
+    if IconButton::new(icons::X, t("Close", "Bezárás")).size(16.0).at(ui, field.right_center() - vec2(22.0, 0.0)).clicked() {
+        app.popup = None;
+        app.focus_search = false;
+        return;
+    }
     let (up, down, enter) = ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::ArrowUp), i.consume_key(Modifiers::NONE, Key::ArrowDown), i.key_pressed(Key::Enter)));
-    let inner = Rect::from_min_max(pos2(r.left() + 56.0, r.top() + 22.0), pos2(r.right() - 24.0, r.top() + 50.0));
+    let inner = Rect::from_min_max(pos2(r.left() + 56.0, r.top() + 22.0), pos2(r.right() - 60.0, r.top() + 50.0));
     let before = app.find.clone();
     let res = child(ui, inner, "find", |ui| {
         ui.add(egui::TextEdit::singleline(&mut app.find).frame(egui::Frame::NONE).margin(0.0).desired_width(inner.width()).font(body(18.0)).hint_text(egui::RichText::new(t("Play or go to…", "Lejátszás vagy ugrás…")).color(FAINT)))
     });
+    field_ring(ui, field, 14, &res, t("Quick play", "Gyorsindítás"));
     if app.focus_search {
         app.focus_search = false;
         res.request_focus();
@@ -245,7 +307,13 @@ fn find(app: &mut App, ui: &mut Ui, all: Rect) {
     if app.find != before {
         app.find_at = 0;
     }
-    ui.painter().line_segment([pos2(r.left() + 18.0, r.top() + 64.0), pos2(r.right() - 18.0, r.top() + 64.0)], egui::Stroke::new(1.0f32, white(0.09)));
+    let foot = r.bottom() - 23.0;
+    keycap(ui, pos2(r.left() + 42.0, foot), t("↑ ↓", "↑ ↓"));
+    text(ui, pos2(r.left() + 70.0, foot), Align2::LEFT_CENTER, t("Select", "Kiválasztás"), body(12.0), SOFT, 108.0);
+    keycap(ui, pos2(r.left() + 198.0, foot), t("Enter", "Enter"));
+    text(ui, pos2(r.left() + 234.0, foot), Align2::LEFT_CENTER, t("Play or open", "Lejátszás vagy megnyitás"), body(12.0), SOFT, 200.0);
+    keycap(ui, pos2(r.right() - 90.0, foot), t("Esc", "Esc"));
+    text(ui, pos2(r.right() - 60.0, foot), Align2::LEFT_CENTER, t("Close", "Bezárás"), body(12.0), SOFT, 55.0);
     let n = hits.len();
     if n > 0 {
         app.find_at = (app.find_at.min(n - 1) + n + down as usize - up as usize) % n;
@@ -253,22 +321,24 @@ fn find(app: &mut App, ui: &mut Ui, all: Rect) {
     let accent = app.mood.accent.c32();
     let mut chosen = (enter && n > 0).then_some(app.find_at);
     for (i, hit) in hits.iter().enumerate() {
-        let line = Rect::from_min_size(pos2(r.left() + 10.0, r.top() + 70.0 + i as f32 * 54.0), vec2(w - 20.0, 52.0));
+        let line = Rect::from_min_size(pos2(r.left() + 10.0, r.top() + 66.0 + i as f32 * row_h), vec2(w - 20.0, row_h - 2.0));
         let res = ui.interact(line, ui.id().with(("hit", i)), Sense::click());
         if res.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
             app.find_at = i;
         }
         let on = app.find_at == i;
-        if on {
-            ui.painter().rect_filled(line, 14, white(0.09));
+        if on || res.hovered() {
+            light::wash(ui, line, 13.0, accent.gamma_multiply(0.18), white(0.06));
+            ui.painter().text(line.right_center() - vec2(22.0, 0.0), Align2::CENTER_CENTER, icons::CARET_RIGHT, icon(17.0), TEXT);
         }
+        focus_ring(ui, &res, 13);
         let pic = Rect::from_center_size(pos2(line.left() + 30.0, line.center().y), vec2(38.0, 38.0));
         let (name, under, art, glyph): (String, String, Option<nj_core::Art>, &str) = match hit {
             Hit::Song(s) => {
                 let place = match s.source {
                     Source::Local => t("on this computer", "ezen a gépen"),
-                    Source::Spotify => "Spotify",
-                    Source::Audius => "Audius",
+                    Source::Spotify => t("Spotify", "Spotify"),
+                    Source::Audius => t("Audius", "Audius"),
                     Source::Radio => t("radio", "rádió"),
                 };
                 (s.title.clone(), if s.artist.is_empty() { place.into() } else { format!("{}, {place}", s.artist) }, s.art.clone(), icons::MUSIC_NOTES)
@@ -300,6 +370,7 @@ fn find(app: &mut App, ui: &mut Ui, all: Rect) {
     match hit {
         Hit::Song(s) => app.play(vec![s], 0, None),
         Hit::List(c) => app.go(Page::Open(c)),
+        Hit::Go(Page::Lyrics, ..) => super::room::open(app, ui, false),
         Hit::Go(p, ..) => app.go(p),
         Hit::Everywhere => {
             app.search.text = app.find.trim().into();
