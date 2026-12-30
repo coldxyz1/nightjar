@@ -76,7 +76,7 @@ memmap2 0.9.12  (MIT OR Apache-2.0)  https://github.com/RazrFalcon/memmap2-rs
 miniz_oxide 0.8.9  (MIT OR Zlib OR Apache-2.0)  https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 miniz_oxide 0.9.1  (MIT OR Zlib OR Apache-2.0)  https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 moxcms 0.8.2  (BSD-3-Clause OR Apache-2.0)  https://github.com/awxkee/moxcms.git
-nj-raster 1.0.0-rc.1  (MIT)  
+nj-raster 1.0.0  (MIT)  
 nohash-hasher 0.2.0  (Apache-2.0 OR MIT)  https://github.com/paritytech/nohash-hasher
 num-complex 0.4.6  (MIT OR Apache-2.0)  https://github.com/rust-num/num-complex
 num-traits 0.2.19  (MIT OR Apache-2.0)  https://github.com/rust-num/num-traits
@@ -140,10 +140,10 @@ symphonia-metadata 0.6.1  (MPL-2.0)  https://github.com/pdeljanov/Symphonia
 symphonia-opus 0.1.3  (MPL-2.0)  https://github.com/jiztastamablastamarang/symphonia-opus
 syn 3.0.12  (MIT OR Apache-2.0)  https://github.com/dtolnay/syn
 syn 2.0.119  (MIT OR Apache-2.0)  https://github.com/dtolnay/syn
-thiserror 2.0.27  (MIT OR Apache-2.0)  https://github.com/dtolnay/thiserror
 thiserror 1.0.69  (MIT OR Apache-2.0)  https://github.com/dtolnay/thiserror
-thiserror-impl 2.0.27  (MIT OR Apache-2.0)  https://github.com/dtolnay/thiserror
+thiserror 2.0.27  (MIT OR Apache-2.0)  https://github.com/dtolnay/thiserror
 thiserror-impl 1.0.69  (MIT OR Apache-2.0)  https://github.com/dtolnay/thiserror
+thiserror-impl 2.0.27  (MIT OR Apache-2.0)  https://github.com/dtolnay/thiserror
 tiff 0.11.3  (MIT)  https://github.com/image-rs/image-tiff
 tracing 0.1.45  (MIT)  https://github.com/tokio-rs/tracing
 tracing-core 0.1.37  (MIT)  https://github.com/tokio-rs/tracing
@@ -173,9 +173,9 @@ windows-link 0.101.0  (MIT OR Apache-2.0)  https://github.com/microsoft/windows-
 windows-numerics 0.3.1  (MIT OR Apache-2.0)  https://github.com/microsoft/windows-rs
 windows-result 0.4.1  (MIT OR Apache-2.0)  https://github.com/microsoft/windows-rs
 windows-strings 0.5.1  (MIT OR Apache-2.0)  https://github.com/microsoft/windows-rs
+windows-sys 0.101.0  (MIT OR Apache-2.0)  https://github.com/microsoft/windows-rs
 windows-sys 0.61.2  (MIT OR Apache-2.0)  https://github.com/microsoft/windows-rs
 windows-sys 0.52.0  (MIT OR Apache-2.0)  https://github.com/microsoft/windows-rs
-windows-sys 0.101.0  (MIT OR Apache-2.0)  https://github.com/microsoft/windows-rs
 windows-targets 0.52.6  (MIT OR Apache-2.0)  https://github.com/microsoft/windows-rs
 windows-threading 0.2.1  (MIT OR Apache-2.0)  https://github.com/microsoft/windows-rs
 windows_x86_64_msvc 0.52.6  (MIT OR Apache-2.0)  https://github.com/microsoft/windows-rs
@@ -417,7 +417,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ================================================================================
-adler2 2.0.1, itoa 1.0.19, lazy_static 1.5.1, once_cell 1.21.4, paste 1.0.15, pin-project-lite 0.2.19, proc-macro2 1.0.113, quote 1.0.47, rtrb 0.4.1, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230, serde_json 1.0.157, smol_str 0.2.2, syn 3.0.12, syn 2.0.119, thiserror 2.0.27, thiserror 1.0.69, thiserror-impl 2.0.27, thiserror-impl 1.0.69, typed-path 0.13.0, unicode-ident 1.0.27, utf8-zero 0.8.1, zmij 1.0.23
+adler2 2.0.1, itoa 1.0.19, lazy_static 1.5.1, once_cell 1.21.4, paste 1.0.15, pin-project-lite 0.2.19, proc-macro2 1.0.113, quote 1.0.47, rtrb 0.4.1, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230, serde_json 1.0.157, smol_str 0.2.2, syn 3.0.12, syn 2.0.119, thiserror 1.0.69, thiserror 2.0.27, thiserror-impl 1.0.69, thiserror-impl 2.0.27, typed-path 0.13.0, unicode-ident 1.0.27, utf8-zero 0.8.1, zmij 1.0.23
 ================================================================================
 
 Permission is hereby granted, free of charge, to any
@@ -917,7 +917,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-arboard 3.7.0, color 0.3.3, constant_time_eq 0.6.2, fdeflate 0.3.7, fearless_simd 0.3.0, half 2.7.1, image 0.25.10, image-webp 0.2.5, itoa 1.0.19, linebender_resource_handle 0.1.1, miniz_oxide 0.8.9, miniz_oxide 0.9.1, paste 1.0.15, pin-project-lite 0.2.19, proc-macro2 1.0.113, quote 1.0.47, raw-window-handle 0.6.2, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230, serde_json 1.0.157, syn 3.0.12, syn 2.0.119, thiserror 2.0.27, thiserror 1.0.69, thiserror-impl 2.0.27, thiserror-impl 1.0.69, typed-path 0.13.0, unicode-ident 1.0.27, utf8-zero 0.8.1, vello_common 0.0.6, vello_cpu 0.0.6
+arboard 3.7.0, color 0.3.3, constant_time_eq 0.6.2, fdeflate 0.3.7, fearless_simd 0.3.0, half 2.7.1, image 0.25.10, image-webp 0.2.5, itoa 1.0.19, linebender_resource_handle 0.1.1, miniz_oxide 0.8.9, miniz_oxide 0.9.1, paste 1.0.15, pin-project-lite 0.2.19, proc-macro2 1.0.113, quote 1.0.47, raw-window-handle 0.6.2, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230, serde_json 1.0.157, syn 3.0.12, syn 2.0.119, thiserror 1.0.69, thiserror 2.0.27, thiserror-impl 1.0.69, thiserror-impl 2.0.27, typed-path 0.13.0, unicode-ident 1.0.27, utf8-zero 0.8.1, vello_common 0.0.6, vello_cpu 0.0.6
 ================================================================================
 
 Apache License
@@ -2329,7 +2329,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-color 0.3.3, fdeflate 0.3.7, half 2.7.1, image 0.25.10, image-webp 0.2.5, linebender_resource_handle 0.1.1, nj-raster 1.0.0-rc.1
+color 0.3.3, fdeflate 0.3.7, half 2.7.1, image 0.25.10, image-webp 0.2.5, linebender_resource_handle 0.1.1, nj-raster 1.0.0
 ================================================================================
 
 MIT License
@@ -7490,7 +7490,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-link 0.101.0, windows-numerics 0.3.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.61.2, windows-sys 0.52.0, windows-sys 0.101.0, windows-targets 0.52.6, windows-threading 0.2.1, windows_x86_64_msvc 0.52.6
+windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-link 0.101.0, windows-numerics 0.3.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.101.0, windows-sys 0.61.2, windows-sys 0.52.0, windows-targets 0.52.6, windows-threading 0.2.1, windows_x86_64_msvc 0.52.6
 ================================================================================
 
 Apache License
@@ -7696,7 +7696,7 @@ Apache License
    limitations under the License.
 
 ================================================================================
-windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-link 0.101.0, windows-numerics 0.3.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.61.2, windows-sys 0.52.0, windows-sys 0.101.0, windows-targets 0.52.6, windows-threading 0.2.1, windows_x86_64_msvc 0.52.6
+windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-link 0.101.0, windows-numerics 0.3.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.101.0, windows-sys 0.61.2, windows-sys 0.52.0, windows-targets 0.52.6, windows-threading 0.2.1, windows_x86_64_msvc 0.52.6
 ================================================================================
 
 MIT License

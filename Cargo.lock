@@ -1377,7 +1377,7 @@ dependencies = [
 
 [[package]]
 name = "nightjar"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "bytemuck",
  "egui",
@@ -1413,14 +1413,14 @@ dependencies = [
 
 [[package]]
 name = "nj-core"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "nj-engine"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "cpal",
  "rtrb",
@@ -1431,7 +1431,7 @@ dependencies = [
 
 [[package]]
 name = "nj-raster"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "constify",
  "egui",
@@ -1440,7 +1440,7 @@ dependencies = [
 
 [[package]]
 name = "nj-sources"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",

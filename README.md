@@ -2,7 +2,7 @@
 
 A light music player for Windows, written in Rust. It plays your own files with Spotify Premium, or with Audius and internet radio, and has full-screen scenes to watch while you listen.
 
-It draws everything itself instead of running a web browser inside. With its window open it takes about 35 MB of memory, and the whole program is one 10 MB file.
+It draws everything itself instead of running a web browser inside. With its window open it takes about 35 MB of memory. While it plays Spotify, Nightjar and Spotify's own player take about 60 MB together. The whole program is one 10 MB file.
 
 ![Home](docs/pictures/home.webp)
 

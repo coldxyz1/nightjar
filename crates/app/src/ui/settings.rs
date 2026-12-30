@@ -367,8 +367,8 @@ fn spotify(app: &mut App, ui: &mut Ui) {
     let r = line(ui, if compact { 160.0 } else { 126.0 });
     let has = app.spotify.has_player;
     let about = t(
-        "Soloist is made by Spotify and comes straight from them. By downloading it you accept Spotify’s Terms of Use. It uses about 60 MB while it plays, and Nightjar closes it after ten quiet minutes.",
-        "A Soloistot a Spotify készíti, és közvetlenül tőlük töltődik le. A letöltéssel elfogadod a Spotify felhasználási feltételeit. Lejátszás közben kb. 60 MB memóriát használ, és tíz csendes perc után a Nightjar bezárja.",
+        "Soloist is made by Spotify and comes straight from them. By downloading it you accept Spotify’s Terms of Use. It uses about 40 MB while it plays, and Nightjar closes it after ten quiet minutes.",
+        "A Soloistot a Spotify készíti, és közvetlenül tőlük töltődik le. A letöltéssel elfogadod a Spotify felhasználási feltételeit. Lejátszás közben kb. 40 MB memóriát használ, és tíz csendes perc után a Nightjar bezárja.",
     );
     step(ui, r, 2, has, [t("Spotify’s player", "A Spotify lejátszója"), about], accent, 110.0);
     let b = pos2(r.right(), r.top() + 14.0);
