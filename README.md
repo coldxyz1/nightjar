@@ -45,7 +45,7 @@ For your own files, Audius and radio there's also an equalizer, crossfade and pl
 
 Nightjar only uses Spotify's own, official ways in: its Web API for your library, and Soloist, the player Spotify makes for other apps. So it asks you for a few things once. Settings → Spotify shows each step.
 
-1. **Your library.** On [Spotify's dashboard](https://developer.spotify.com/dashboard), create an app. Paste `http://127.0.0.1:43821/callback` as its Redirect URI, tick "Web API", and save. Copy the Client ID into Nightjar and sign in.
+1. **Your library.** On [Spotify's dashboard](https://developer.spotify.com/dashboard), create an app. Paste `http://127.0.0.1:43821/callback` as its Redirect URI, press Add, and save. Copy the Client ID into Nightjar and sign in.
 2. **The player.** Press Download. It comes straight from Spotify.
 3. **The player's key.** Create a "Soloist API Key" on the same dashboard and paste it in. Nightjar hands it to Soloist and doesn't keep it.
 4. **Pairing.** Open the Spotify app, tap the device icon and pick "Nightjar".

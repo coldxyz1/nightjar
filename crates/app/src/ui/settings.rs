@@ -325,8 +325,8 @@ fn spotify(app: &mut App, ui: &mut Ui) {
         }
     } else {
         let how = t(
-            "In Spotify’s dashboard choose “Create app”. Any name will do. Paste the address below as its Redirect URI, tick “Web API”, and save. Then copy the Client ID here.",
-            "A Spotify felületén válaszd a „Create app” gombot. A név bármi lehet. Másold be az alábbi címet Redirect URI-nak, pipáld be a „Web API”-t, és mentsd el. Aztán másold ide a Client ID-t.",
+            "In Spotify’s dashboard choose “Create app”. Any name and description will do. Paste the address below as its Redirect URI, press “Add”, and save. Then copy the Client ID here.",
+            "A Spotify felületén válaszd a „Create app” gombot. A név és a leírás bármi lehet. Másold be az alábbi címet Redirect URI-nak, nyomd meg az „Add” gombot, és mentsd el. Aztán másold ide a Client ID-t.",
         );
         let y = step(ui, r, 1, false, [t("Your library", "A könyvtárad"), how], accent, 0.0) + 12.0;
         let x = r.left() + 62.0;
@@ -398,7 +398,7 @@ fn spotify(app: &mut App, ui: &mut Ui) {
             app.spotify.has_key = false;
         }
     } else {
-        let y = step(ui, r, 3, false, [t("The player’s key", "A lejátszó kulcsa"), t("On the same dashboard, open “Soloist API Key” and create one. It’s like a password: Nightjar hands it to Soloist and doesn’t keep it.", "Ugyanazon a felületen nyisd meg a „Soloist API Key” oldalt, és hozz létre egyet. Olyan, mint egy jelszó: a Nightjar átadja a Soloistnak, és nem tárolja.")], accent, 0.0) + 12.0;
+        let y = step(ui, r, 3, false, [t("The player’s key", "A lejátszó kulcsa"), t("On the same dashboard, open “Spotify Soloist API Key” and generate one. It’s like a password: Nightjar hands it to Soloist and doesn’t keep it.", "Ugyanazon a felületen nyisd meg a „Spotify Soloist API Key” oldalt, és hozz létre egyet. Olyan, mint egy jelszó: a Nightjar átadja a Soloistnak, és nem tárolja.")], accent, 0.0) + 12.0;
         let x = r.left() + 62.0;
         let f = Rect::from_min_size(pos2(x, y), vec2((r.width() - 216.0).min(360.0), 36.0));
         let mut v = std::mem::take(&mut app.spotify.key_field);
