@@ -194,37 +194,59 @@ struct Live {
     normal_size: Option<(winit::dpi::PhysicalSize<u32>, PhysicalPosition<i32>, bool)>,
 }
 
-/// Spreads the frames of a movement evenly: one for each time the screen refreshes, or for every
-/// second or third time if drawing takes too long for that.
+/// Spreads the frames of a movement evenly. They're started when the screen refreshes: every time
+/// while someone's using the app, and otherwise at an even part of that, up to 165 a second. If
+/// drawing takes too long for that, the steps get longer, but stay even.
 struct Pace {
     refresh: Duration,
+    /// A moment when the screen refreshed.
+    tick: Instant,
+    looked: Instant,
     last: Instant,
+    touched: Option<Instant>,
     /// How long a frame takes, evened out.
     cost: f32,
 }
 
 impl Pace {
     fn new(window: &Window) -> Self {
-        let mut p = Self { refresh: Duration::from_micros(16_667), last: Instant::now(), cost: 0.0 };
+        let now = Instant::now();
+        let mut p = Self { refresh: Duration::from_micros(16_667), tick: now, looked: now, last: now, touched: None, cost: 0.0 };
         p.look(window);
         p
     }
 
+    /// Finds out how the screen refreshes.
     fn look(&mut self, window: &Window) {
+        self.looked = Instant::now();
         if let Some(mhz) = window.current_monitor().and_then(|m| m.refresh_rate_millihertz()) {
-            self.refresh = Duration::from_secs_f64(1000.0 / f64::from(mhz.clamp(50_000, 165_000)));
+            self.refresh = Duration::from_secs_f64(1000.0 / f64::from(mhz.clamp(24_000, 1_000_000)));
+        }
+        // With several screens, Windows only tells about one of them.
+        if let Some((tick, refresh)) = crate::clock::screen()
+            && (refresh.as_secs_f64() / self.refresh.as_secs_f64() - 1.0).abs() < 0.03
+        {
+            (self.tick, self.refresh) = (tick, refresh);
         }
     }
 
-    fn drew(&mut self, started: Instant) {
+    fn drew(&mut self, window: &Window, started: Instant) {
         self.last = started;
         self.cost += (started.elapsed().as_secs_f32() - self.cost) * 0.12;
+        // The two clocks drift apart a little.
+        if self.looked.elapsed() > Duration::from_secs(2) {
+            self.look(window);
+        }
     }
 
     fn earliest(&self) -> Instant {
-        let room = self.refresh.as_secs_f32() * 0.65;
-        let skip = (self.cost / room).ceil().clamp(1.0, 4.0) as u32;
-        self.last + self.refresh * skip
+        let refresh = self.refresh.as_secs_f64();
+        let used = self.touched.is_some_and(|t| self.last.saturating_duration_since(t) < Duration::from_millis(700));
+        let least = if used { 1.0 } else { (0.006 / refresh).ceil() };
+        let steps = (f64::from(self.cost) / (refresh * 0.65)).ceil().clamp(least, least.max(6.0));
+        // The refresh closest to that many steps after the last frame.
+        let from = self.last.saturating_duration_since(self.tick).as_secs_f64() / refresh;
+        self.tick + Duration::from_secs_f64((from + steps).round() * refresh)
     }
 }
 
@@ -316,7 +338,7 @@ impl<A: App> Shell<A> {
             #[allow(clippy::drop_non_drop)]
             drop(pixels);
         }
-        live.pace.drew(started);
+        live.pace.drew(&live.window, started);
         if let Some(s) = &mut self.stats {
             s.frames += 1;
             s.spent += started.elapsed();
@@ -454,7 +476,14 @@ impl<A: App> ApplicationHandler<Wake> for Shell<A> {
                 if let Some(l) = &mut self.live
                     && l.input.on_window_event(&l.window, &event).repaint
                 {
-                    l.window.request_redraw();
+                    if matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }) {
+                        l.window.request_redraw();
+                    } else {
+                        // A mouse can report far more often than the screen refreshes.
+                        let now = Instant::now();
+                        l.pace.touched = Some(now);
+                        l.next = Some(l.next.map_or(now, |n| n.min(now)));
+                    }
                 }
             }
         }
@@ -488,6 +517,36 @@ mod tests {
     use super::*;
     use crate::app::{App as Nightjar, Page};
     use egui::{RawInput, vec2};
+
+    #[test]
+    fn frames_follow_the_screen() {
+        let tick = Instant::now();
+        let run = |hz: f64, cost: f32, used: bool| {
+            let refresh = Duration::from_secs_f64(1.0 / hz);
+            let mut p = Pace { refresh, tick, looked: tick, last: tick, touched: None, cost };
+            let steps: Vec<f64> = (0..200)
+                .map(|i| {
+                    let due = p.earliest();
+                    // Woken up late by a different amount each time.
+                    let started = due + refresh.mul_f64(0.05 * f64::from(i % 7));
+                    p.last = started;
+                    p.touched = used.then_some(started);
+                    due.duration_since(tick).as_secs_f64() * hz
+                })
+                .collect();
+            let gaps: Vec<f64> = steps.windows(2).map(|w| (w[1] - w[0]).round()).collect();
+            assert!(gaps.iter().all(|g| *g == gaps[0]), "{hz} Hz: {gaps:?}");
+            assert!(steps.iter().all(|s| (s - s.round()).abs() < 0.01));
+            gaps[0]
+        };
+        assert_eq!(run(60.0, 0.001, false), 1.0);
+        assert_eq!(run(144.0, 0.002, false), 1.0);
+        assert_eq!(run(165.0, 0.002, false), 1.0);
+        assert_eq!(run(239.0, 0.002, false), 2.0);
+        assert_eq!(run(239.0, 0.002, true), 1.0);
+        assert_eq!(run(239.0, 0.0057, true), 3.0);
+        assert_eq!(run(60.0, 0.02, true), 2.0);
+    }
 
     /// Drawing only what changed must leave the same picture as drawing everything.
     #[test]
