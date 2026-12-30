@@ -6,7 +6,6 @@ members = ["crates/core", "crates/engine", "crates/sources", "crates/app"]
 version = "1.0.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/coldxyz1/nightjar"
 
 [workspace.dependencies]
 nj-core = { path = "crates/core" }

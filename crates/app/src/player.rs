@@ -36,11 +36,77 @@ pub enum Notice {
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
+/// Our own engine, or a stand-in for tests.
+trait Deck {
+    fn play(&self, token: u64, media: Media, ms: u64);
+    fn prepare(&self, next: Option<(u64, Media)>);
+    fn pause(&self);
+    fn resume(&self);
+    fn stop(&self);
+    fn seek(&self, ms: u64);
+    fn set_volume(&self, v: f32);
+    fn set_eq(&self, eq: nj_engine::Eq);
+    fn set_crossfade(&self, s: f32);
+    fn snapshot(&self) -> nj_engine::Snapshot;
+    fn events(&self) -> Vec<Event>;
+    fn spectrum(&self) -> [f32; nj_engine::BARS];
+}
+
+/// Spotify's player, or a stand-in for tests.
+trait SpotifyDeck {
+    fn play(&self, uri: &str);
+    fn pause(&self);
+    fn resume(&self);
+    fn next(&self);
+    fn previous(&self);
+    fn seek(&self, ms: u64);
+    fn set_volume(&self, v: u8);
+    fn queue(&self, uri: &str);
+    fn snapshot(&self) -> soloist::Snapshot;
+    fn events(&self) -> Vec<soloist::Event>;
+}
+
+macro_rules! pass_on {
+    ($deck:ident for $real:ty { $(fn $f:ident($($a:ident: $t:ty),*) $(-> $r:ty)?;)* }) => {
+        impl $deck for $real {
+            $(fn $f(&self, $($a: $t),*) $(-> $r)? { <$real>::$f(self, $($a),*) })*
+        }
+    };
+}
+pass_on!(Deck for Engine {
+    fn play(token: u64, media: Media, ms: u64);
+    fn prepare(next: Option<(u64, Media)>);
+    fn pause();
+    fn resume();
+    fn stop();
+    fn seek(ms: u64);
+    fn set_volume(v: f32);
+    fn set_eq(eq: nj_engine::Eq);
+    fn set_crossfade(s: f32);
+    fn snapshot() -> nj_engine::Snapshot;
+    fn events() -> Vec<Event>;
+    fn spectrum() -> [f32; nj_engine::BARS];
+});
+pass_on!(SpotifyDeck for Soloist {
+    fn play(uri: &str);
+    fn pause();
+    fn resume();
+    fn next();
+    fn previous();
+    fn seek(ms: u64);
+    fn set_volume(v: u8);
+    fn queue(uri: &str);
+    fn snapshot() -> soloist::Snapshot;
+    fn events() -> Vec<soloist::Event>;
+});
+
+/// Starts Spotify's player, if it's installed.
+type StartSoloist = Box<dyn Fn() -> Option<Box<dyn SpotifyDeck>>>;
+
 pub struct Player {
-    engine: Engine,
-    soloist: Option<Soloist>,
-    wake: Wake,
-    dirs: Dirs,
+    engine: Box<dyn Deck>,
+    soloist: Option<Box<dyn SpotifyDeck>>,
+    launch: StartSoloist,
 
     pub queue: Vec<Track>,
     /// The order the queue is played in, as indexes into it.
@@ -53,13 +119,18 @@ pub struct Player {
 
     /// Spotify plays a list on its own (its songs aren't ours to see), or someone picked a song on their phone.
     follow: Option<Track>,
+    /// The last number given to a song for the engine, and the number of the one that's playing.
     token: u64,
+    playing_token: u64,
     prepared: Option<(u64, usize)>,
-    handed_over: Option<usize>,
+    /// The song that already waits in Spotify's own queue.
+    handed_over: Option<String>,
     /// To play as soon as Soloist is ready.
     waiting: Option<String>,
-    /// We asked for a change, so the next one that Soloist reports is ours.
-    expecting: Option<Instant>,
+    /// We asked for a song: when, and when Soloist first reported a change. Changes until shortly
+    /// after that are ours, and not someone's choice on their phone.
+    expecting: Option<(Instant, Option<Instant>)>,
+    clock: Box<dyn Fn() -> Instant>,
     last_uri: String,
     near_end: bool,
     soloist_used: Instant,
@@ -78,11 +149,19 @@ fn is_spotify(t: &Track) -> bool {
 
 impl Player {
     pub fn new(dirs: Dirs, wake: Wake) -> Self {
+        let engine = Engine::new(wake.clone());
+        let launch = move || {
+            let s = Soloist::start(dirs.soloist_exe()?, dirs.soloist_data(), dirs.cache.join("soloist-cache"), wake.clone());
+            Some(Box::new(s) as Box<dyn SpotifyDeck>)
+        };
+        Self::with(Box::new(engine), Box::new(launch))
+    }
+
+    fn with(engine: Box<dyn Deck>, launch: StartSoloist) -> Self {
         Self {
-            engine: Engine::new(wake.clone()),
+            engine,
             soloist: None,
-            wake,
-            dirs,
+            launch,
             queue: Vec::new(),
             order: Vec::new(),
             at: 0,
@@ -91,10 +170,12 @@ impl Player {
             from: None,
             follow: None,
             token: 0,
+            playing_token: 0,
             prepared: None,
             handed_over: None,
             waiting: None,
             expecting: None,
+            clock: Box::new(Instant::now),
             last_uri: String::new(),
             near_end: false,
             soloist_used: Instant::now(),
@@ -293,7 +374,6 @@ impl Player {
     fn start(&mut self, ms: u64) {
         self.follow = None;
         self.prepared = None;
-        self.handed_over = None;
         self.waiting = None;
         self.station_title = None;
         self.paused_engine = false;
@@ -310,24 +390,29 @@ impl Player {
                 s.pause();
             }
             self.token += 1;
+            self.playing_token = self.token;
             self.engine.play(self.token, Self::media(&t), ms);
             self.prepare();
         }
     }
 
     fn spotify(&mut self, uri: String) {
+        // The song handed over earlier would come up after this one. Nothing can take it out of
+        // Spotify's queue, except going to it.
+        if self.handed_over.take().is_some()
+            && let Some(s) = &self.soloist
+        {
+            s.next();
+        }
         self.soloist_used = Instant::now();
-        self.expecting = Some(Instant::now());
+        self.expecting = Some(((self.clock)(), None));
         self.last_uri.clear();
         self.near_end = false;
         if self.demo.is_some() {
             return;
         }
-        if self.soloist.is_none()
-            && let Some(exe) = self.dirs.soloist_exe()
-        {
-            let s = Soloist::start(exe, self.dirs.soloist_data(), self.dirs.cache.join("soloist-cache"), self.wake.clone());
-            self.soloist = Some(s);
+        if self.soloist.is_none() {
+            self.soloist = (self.launch)();
             self.pairing_told = false;
         }
         match &self.soloist {
@@ -345,8 +430,8 @@ impl Player {
 
     /// Starts Soloist without playing, so that it shows up in the Spotify app for pairing.
     pub fn start_soloist(&mut self) {
-        if let (None, Some(exe)) = (&self.soloist, self.dirs.soloist_exe()) {
-            self.soloist = Some(Soloist::start(exe, self.dirs.soloist_data(), self.dirs.cache.join("soloist-cache"), self.wake.clone()));
+        if self.soloist.is_none() {
+            self.soloist = (self.launch)();
             self.soloist_used = Instant::now();
             self.pairing_told = true;
         }
@@ -427,7 +512,7 @@ impl Player {
 
     pub fn next(&mut self) {
         if self.follow.is_some() {
-            self.expecting = Some(Instant::now());
+            self.expecting = Some(((self.clock)(), None));
             if let Some(s) = &self.soloist {
                 s.next();
             }
@@ -445,7 +530,7 @@ impl Player {
 
     pub fn previous(&mut self) {
         if self.follow.is_some() {
-            self.expecting = Some(Instant::now());
+            self.expecting = Some(((self.clock)(), None));
             if let Some(s) = &self.soloist {
                 s.previous();
             }
@@ -514,15 +599,17 @@ impl Player {
         for e in self.engine.events() {
             match e {
                 Event::Advanced { token } => {
-                    if let Some((t, n)) = self.prepared.take()
+                    if let Some((t, n)) = self.prepared
                         && t == token
                     {
+                        self.prepared = None;
+                        self.playing_token = token;
                         self.at = n;
                         self.prepare();
                         out.push(Notice::Changed);
                     }
                 }
-                Event::Ended { token } if token == self.token || self.prepared.is_none() => {
+                Event::Ended { token } if token == self.playing_token && !self.on_soloist() => {
                     if let Some(n) = self.next_index() {
                         self.at = n;
                         self.start(0);
@@ -530,17 +617,16 @@ impl Player {
                     }
                 }
                 Event::Ended { .. } => {}
-                Event::Failed { token, message } => {
+                Event::Failed { token, message } if token == self.playing_token && !self.on_soloist() => {
                     out.push(Notice::Problem(message));
-                    if self.prepared.is_some_and(|p| p.0 == token) {
-                        // Only the next song is broken. It's skipped when its turn comes.
-                        self.prepared = None;
-                    } else if token == self.token && self.at + 1 < self.order.len() && self.track().is_some_and(|t| t.source != Source::Radio) {
+                    let station = self.track().is_some_and(|t| t.source == Source::Radio);
+                    if self.at + 1 < self.order.len() && !station {
                         self.at += 1;
                         self.start(0);
                         out.push(Notice::Changed);
                     }
                 }
+                Event::Failed { .. } => {}
                 Event::StreamTitle { title, .. } => {
                     self.station_title = Some(title).filter(|t| !t.trim().is_empty());
                     out.push(Notice::Changed);
@@ -564,7 +650,7 @@ impl Player {
                 if let Some(uri) = self.waiting.take() {
                     s.set_volume((self.level() * 100.0).round() as u8);
                     s.play(&uri);
-                    self.expecting = Some(Instant::now());
+                    self.expecting = Some(((self.clock)(), None));
                 }
             }
             Phase::NeedsPairing if !self.pairing_told => {
@@ -584,7 +670,12 @@ impl Player {
             }
             _ => {}
         }
-        if self.expecting.is_some_and(|t| t.elapsed() > Duration::from_secs(8)) {
+        let time = (self.clock)();
+        let over = |(asked, seen): (Instant, Option<Instant>)| match seen {
+            Some(seen) => time - seen > Duration::from_millis(1500),
+            None => time - asked > Duration::from_secs(15),
+        };
+        if self.expecting.is_some_and(over) {
             self.expecting = None;
         }
         let left = snap.duration_ms.saturating_sub(snap.position_ms);
@@ -595,15 +686,29 @@ impl Player {
                         continue;
                     }
                     self.last_uri = uri;
-                    let ours = self.expecting.take().is_some_and(|t| t.elapsed() < Duration::from_secs(8));
+                    let ours = self.expecting.is_some();
+                    if let Some((_, seen)) = &mut self.expecting {
+                        seen.get_or_insert(time);
+                    }
                     if self.follow.is_some() {
                         self.follow = snap.track.clone().or(self.follow.take());
                         out.push(Notice::Changed);
                     } else if ours {
-                    } else if let Some(n) = self.handed_over.take() {
-                        self.at = n;
+                    } else if let Some(uri) = self.handed_over.take() {
                         self.near_end = false;
+                        let next = self.next_index();
+                        let planned = next.and_then(|n| self.order.get(n)).is_some_and(|i| self.queue[*i].media == uri);
+                        let Some(n) = next else {
+                            s.pause();
+                            return;
+                        };
+                        self.at = n;
                         out.push(Notice::Changed);
+                        if !planned {
+                            // The queue was changed after the hand-over.
+                            self.start(0);
+                            return;
+                        }
                     } else if self.near_end {
                         // It went on to a song of its own choice.
                         self.near_end = false;
@@ -622,6 +727,16 @@ impl Player {
                         self.follow = snap.track.clone();
                         self.from = None;
                         out.push(Notice::Changed);
+                    }
+                }
+                // It ended a little before the length it gave.
+                soloist::Event::Stopped if self.near_end && self.follow.is_none() && self.handed_over.is_none() && self.on_soloist() => {
+                    self.near_end = false;
+                    if let Some(n) = self.next_index() {
+                        self.at = n;
+                        self.start(0);
+                        out.push(Notice::Changed);
+                        return;
                     }
                 }
                 soloist::Event::Stopped => {}
@@ -663,7 +778,7 @@ impl Player {
                 && is_spotify(t)
             {
                 s.queue(&t.media);
-                self.handed_over = Some(n);
+                self.handed_over = Some(t.media.clone());
             }
         }
         if left < CUT_MS && self.handed_over.is_none() {
@@ -696,5 +811,395 @@ impl Player {
             501..=2000 => Duration::from_millis((left - 300).min(250)),
             _ => Duration::from_millis((left - 1500).clamp(250, 1000)),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// Both players at once, with a clock that only moves when a test says so.
+    #[derive(Default)]
+    struct World {
+        log: Vec<String>,
+        time: u64,
+        // Our engine.
+        song: Option<(u64, u64)>,
+        next: Option<u64>,
+        paused: bool,
+        events: Vec<Event>,
+        // Spotify's.
+        launched: usize,
+        phase: Phase,
+        uri: String,
+        ms: u64,
+        playing: bool,
+        queued: Vec<String>,
+        spotify_events: Vec<soloist::Event>,
+        /// Spotify sometimes plays another edition of the song, under another address.
+        relink: bool,
+    }
+    type Shared = Rc<RefCell<World>>;
+    struct Ours(Shared);
+    struct Theirs(Shared);
+    const LEN: u64 = 60_000;
+
+    impl World {
+        fn spotify_starts(&mut self, uri: &str) {
+            self.uri = if self.relink { format!("{uri}-other") } else { uri.into() };
+            self.ms = 0;
+            self.playing = true;
+            self.spotify_events.push(soloist::Event::TrackChanged { uri: self.uri.clone() });
+        }
+    }
+
+    impl Deck for Ours {
+        fn play(&self, token: u64, media: Media, ms: u64) {
+            let mut w = self.0.borrow_mut();
+            let name = match media {
+                Media::File(p) => p.to_string_lossy().into_owned(),
+                Media::Stream { url, .. } => url,
+            };
+            w.log.push(format!("engine {name}"));
+            w.song = Some((token, ms));
+            w.next = None;
+            w.paused = false;
+        }
+        fn prepare(&self, next: Option<(u64, Media)>) {
+            self.0.borrow_mut().next = next.map(|n| n.0);
+        }
+        fn pause(&self) {
+            self.0.borrow_mut().paused = true;
+        }
+        fn resume(&self) {
+            self.0.borrow_mut().paused = false;
+        }
+        fn stop(&self) {
+            let mut w = self.0.borrow_mut();
+            w.song = None;
+            w.next = None;
+        }
+        fn seek(&self, ms: u64) {
+            if let Some(s) = &mut self.0.borrow_mut().song {
+                s.1 = ms;
+            }
+        }
+        fn set_volume(&self, _: f32) {}
+        fn set_eq(&self, _: nj_engine::Eq) {}
+        fn set_crossfade(&self, _: f32) {}
+        fn snapshot(&self) -> nj_engine::Snapshot {
+            let w = self.0.borrow();
+            match w.song {
+                Some((token, ms)) => nj_engine::Snapshot { state: if w.paused { State::Paused } else { State::Playing }, token, position_ms: ms, duration_ms: LEN },
+                None => Default::default(),
+            }
+        }
+        fn events(&self) -> Vec<Event> {
+            std::mem::take(&mut self.0.borrow_mut().events)
+        }
+        fn spectrum(&self) -> [f32; nj_engine::BARS] {
+            [0.0; nj_engine::BARS]
+        }
+    }
+
+    impl SpotifyDeck for Theirs {
+        fn play(&self, uri: &str) {
+            let mut w = self.0.borrow_mut();
+            w.log.push(format!("spotify {uri}"));
+            w.spotify_starts(uri);
+        }
+        fn pause(&self) {
+            self.0.borrow_mut().playing = false;
+        }
+        fn resume(&self) {
+            self.0.borrow_mut().playing = true;
+        }
+        fn next(&self) {
+            let mut w = self.0.borrow_mut();
+            let next = if w.queued.is_empty() { "spotify:track:theirs".into() } else { w.queued.remove(0) };
+            w.spotify_starts(&next);
+        }
+        fn previous(&self) {}
+        fn seek(&self, ms: u64) {
+            self.0.borrow_mut().ms = ms;
+        }
+        fn set_volume(&self, _: u8) {}
+        fn queue(&self, uri: &str) {
+            let mut w = self.0.borrow_mut();
+            w.log.push(format!("hand over {uri}"));
+            w.queued.push(uri.into());
+        }
+        fn snapshot(&self) -> soloist::Snapshot {
+            let w = self.0.borrow();
+            let track = (!w.uri.is_empty()).then(|| song(&w.uri, Source::Spotify));
+            soloist::Snapshot { phase: w.phase.clone(), playing: w.playing, position_ms: w.ms, duration_ms: if w.uri.is_empty() { 0 } else { LEN }, uri: w.uri.clone(), track, ..Default::default() }
+        }
+        fn events(&self) -> Vec<soloist::Event> {
+            std::mem::take(&mut self.0.borrow_mut().spotify_events)
+        }
+    }
+
+    fn song(id: &str, source: Source) -> Track {
+        Track { id: id.into(), source, title: id.into(), artist: String::new(), album: String::new(), duration_ms: LEN, art: None, media: id.into(), track_no: 0, explicit: false }
+    }
+
+    struct Test {
+        w: Shared,
+        p: Player,
+    }
+
+    impl Test {
+        fn new() -> Self {
+            let w: Shared = Rc::new(RefCell::new(World { phase: Phase::Ready, ..Default::default() }));
+            let l = w.clone();
+            let launch = move || {
+                l.borrow_mut().launched += 1;
+                Some(Box::new(Theirs(l.clone())) as Box<dyn SpotifyDeck>)
+            };
+            let mut p = Player::with(Box::new(Ours(w.clone())), Box::new(launch));
+            let (c, zero) = (w.clone(), Instant::now());
+            p.clock = Box::new(move || zero + Duration::from_millis(c.borrow().time));
+            Self { p, w }
+        }
+
+        /// Names starting with `s` are on Spotify, the others are files.
+        fn play(&mut self, names: &[&str], start: usize) {
+            let l = names.iter().map(|n| song(n, if n.starts_with('s') { Source::Spotify } else { Source::Local })).collect();
+            self.p.play_list(l, start, None);
+            self.p.tick();
+        }
+
+        /// Lets time pass in steps of 100 ms, the way both players would.
+        fn run(&mut self, ms: u64) {
+            for _ in 0..ms / 100 {
+                {
+                    let mut w = self.w.borrow_mut();
+                    w.time += 100;
+                    if !w.paused
+                        && let Some((token, at)) = w.song
+                    {
+                        if at + 100 < LEN {
+                            w.song = Some((token, at + 100));
+                        } else if let Some(n) = w.next.take() {
+                            w.song = Some((n, 0));
+                            w.events.push(Event::Advanced { token: n });
+                        } else {
+                            w.song = None;
+                            w.events.push(Event::Ended { token });
+                        }
+                    }
+                    if w.playing {
+                        w.ms += 100;
+                        if w.ms >= LEN {
+                            let next = if w.queued.is_empty() { "spotify:track:its-own-choice".into() } else { w.queued.remove(0) };
+                            w.spotify_starts(&next);
+                        }
+                    }
+                }
+                self.p.tick();
+            }
+        }
+
+        fn on(&self) -> String {
+            self.p.track().map(|t| t.id.clone()).unwrap_or_default()
+        }
+
+        fn sounding(&self) -> (bool, bool) {
+            let w = self.w.borrow();
+            (w.song.is_some() && !w.paused, w.playing)
+        }
+
+        fn log(&self) -> String {
+            self.w.borrow().log.join(", ")
+        }
+    }
+
+    #[test]
+    fn files_go_on_without_a_gap() {
+        let mut t = Test::new();
+        t.play(&["a", "b", "c"], 0);
+        t.run(61_000);
+        assert_eq!(t.on(), "b");
+        t.run(60_000);
+        assert_eq!(t.on(), "c");
+        // Only the first was started. The engine moved on by itself.
+        assert_eq!(t.log(), "engine a");
+        t.run(61_000);
+        assert!(!t.p.now().playing);
+        assert_eq!(t.w.borrow().launched, 0, "Spotify's player isn't started for files");
+    }
+
+    #[test]
+    fn spotify_songs_are_handed_over_before_the_end() {
+        for relink in [false, true] {
+            let mut t = Test::new();
+            t.w.borrow_mut().relink = relink;
+            t.play(&["s1", "s2", "s3"], 0);
+            t.run(61_000);
+            assert_eq!(t.on(), "s2");
+            t.run(60_000);
+            assert_eq!(t.on(), "s3");
+            assert_eq!(t.log(), "spotify s1, hand over s2, hand over s3");
+        }
+    }
+
+    #[test]
+    fn spotify_doesnt_go_on_to_its_own_choice_at_the_end() {
+        let mut t = Test::new();
+        t.play(&["s1"], 0);
+        t.run(70_000);
+        assert_eq!((t.on().as_str(), t.p.now().playing), ("s1", false));
+        assert_eq!(t.log(), "spotify s1");
+    }
+
+    #[test]
+    fn songs_from_both_players_follow_each_other() {
+        let mut t = Test::new();
+        t.play(&["a", "s1", "b"], 0);
+        t.run(60_300);
+        assert_eq!(t.on(), "s1");
+        assert_eq!(t.sounding(), (false, true));
+        t.run(60_500);
+        assert_eq!(t.on(), "b");
+        assert_eq!(t.sounding(), (true, false));
+        assert_eq!(t.log(), "engine a, spotify s1, engine b");
+    }
+
+    #[test]
+    fn choosing_another_song_in_the_last_seconds_drops_the_one_handed_over() {
+        let mut t = Test::new();
+        t.play(&["s1", "s2", "s3", "s4"], 0);
+        t.run(55_000);
+        assert!(t.log().ends_with("hand over s2"));
+        t.p.jump_upcoming(1);
+        assert_eq!(t.on(), "s3");
+        t.run(60_800);
+        assert_eq!(t.on(), "s4", "{}", t.log());
+        t.run(1_000);
+        assert_eq!(t.w.borrow().uri, "s4", "{}", t.log());
+    }
+
+    #[test]
+    fn a_song_picked_on_the_phone_is_followed() {
+        let mut t = Test::new();
+        t.play(&["s1", "s2"], 0);
+        t.run(20_000);
+        t.w.borrow_mut().spotify_starts("spotify:track:from-phone");
+        t.run(300);
+        assert_eq!(t.on(), "spotify:track:from-phone");
+        // Spotify is in charge until something is chosen here.
+        t.run(60_000);
+        assert_eq!(t.on(), "spotify:track:its-own-choice");
+        t.play(&["a"], 0);
+        t.run(300);
+        assert_eq!((t.on().as_str(), t.sounding()), ("a", (true, false)));
+    }
+
+    #[test]
+    fn broken_files_are_skipped_even_after_a_gapless_change() {
+        let mut t = Test::new();
+        t.play(&["a", "broken", "c"], 0);
+        t.run(60_100);
+        assert_eq!(t.on(), "broken");
+        let token = t.w.borrow().song.unwrap().0;
+        t.w.borrow_mut().events.push(Event::Failed { token, message: "no".into() });
+        let n = t.p.tick();
+        assert_eq!(t.on(), "c");
+        assert!(n.iter().any(|n| matches!(n, Notice::Problem(_))));
+    }
+
+    #[test]
+    fn repeat_one_repeats_on_both_players() {
+        for name in ["a", "s1"] {
+            let mut t = Test::new();
+            t.play(&[name, "b"], 0);
+            t.p.repeat = Repeat::One;
+            t.p.plan_changed();
+            t.run(130_000);
+            assert_eq!(t.on(), name);
+            assert!(t.p.now().playing);
+            t.p.next();
+            assert_eq!(t.on(), "b", "Next still goes on");
+        }
+    }
+
+    #[test]
+    fn a_song_waits_for_pairing_and_then_plays() {
+        let mut t = Test::new();
+        t.w.borrow_mut().phase = Phase::NeedsPairing;
+        t.p.play_list(vec![song("s1", Source::Spotify)], 0, None);
+        assert!(t.p.tick().iter().any(|n| matches!(n, Notice::PairingNeeded)));
+        assert!(t.p.tick().is_empty(), "it's said once");
+        assert!(t.p.now().loading);
+        t.w.borrow_mut().phase = Phase::Ready;
+        t.run(500);
+        assert_eq!(t.log(), "spotify s1");
+        assert!(t.p.now().playing && !t.p.now().loading);
+    }
+
+    #[test]
+    fn shuffle_keeps_the_song_and_plays_each_once() {
+        let mut t = Test::new();
+        t.play(&["a", "b", "c", "d", "e"], 2);
+        t.p.set_shuffle(true);
+        assert_eq!(t.on(), "c");
+        let mut seen = vec![t.on()];
+        while !t.p.upcoming().is_empty() {
+            t.p.next();
+            seen.push(t.on());
+        }
+        seen.sort();
+        assert_eq!(seen, ["a", "b", "c", "d", "e"]);
+        let last = t.on();
+        t.p.set_shuffle(false);
+        assert_eq!(t.on(), last);
+    }
+
+    #[test]
+    fn the_queue_can_change_while_the_next_song_is_ready() {
+        let mut t = Test::new();
+        t.play(&["a", "b"], 0);
+        t.p.add(song("x", Source::Local), true);
+        t.run(60_100);
+        assert_eq!(t.on(), "x");
+        t.p.drop_upcoming(0);
+        t.run(60_100);
+        assert!(!t.p.now().playing);
+    }
+
+    #[test]
+    fn a_song_added_in_the_last_seconds_still_comes_next() {
+        for new in ["s9", "x"] {
+            let mut t = Test::new();
+            t.play(&["s1", "s2"], 0);
+            t.run(56_000);
+            let from = if new == "x" { Source::Local } else { Source::Spotify };
+            t.p.add(song(new, from), true);
+            t.run(4_500);
+            assert_eq!(t.on(), new, "{}", t.log());
+            assert_eq!(t.sounding(), (new == "x", new != "x"));
+            t.run(61_000);
+            assert_eq!(t.on(), "s2", "{}", t.log());
+            assert_eq!(t.w.borrow().uri, "s2");
+        }
+    }
+
+    #[test]
+    fn pausing_works_on_both_players() {
+        for name in ["a", "s1"] {
+            let mut t = Test::new();
+            t.play(&[name], 0);
+            t.run(9_000);
+            t.p.toggle();
+            assert!(!t.p.now().playing);
+            assert_eq!(t.sounding(), (false, false));
+            t.run(3_000);
+            t.p.toggle();
+            t.run(100);
+            assert!(t.p.now().playing);
+            assert_eq!(t.log().matches(name).count(), 1, "it goes on instead of starting over");
+        }
     }
 }
