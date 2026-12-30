@@ -1,8 +1,50 @@
 # Nightjar
 
-A very light music player for Windows, written in Rust. It plays your own files, Spotify Premium, Audius and internet radio in one place.
+A light music player for Windows, written in Rust. Your own files, Spotify Premium, Audius and internet radio in one place, with word-by-word lyrics and full-screen scenes to watch while you listen.
 
-> Nightjar is being built right now. There's no download yet.
+It draws everything itself instead of running a web browser inside. With its window open it takes about 35 MB of memory, and the whole program is one 10 MB file.
+
+> The first version is almost ready. There's no download yet.
+
+## What it plays
+
+| | |
+| --- | --- |
+| **Your own files** | MP3, FLAC, M4A, AAC, OGG, Opus and WAV, from any folders you pick |
+| **Spotify** | Your playlists, albums, liked songs and search. Needs Premium |
+| **Audius** | Full songs that independent artists share for free. No account |
+| **Radio** | Thousands of live stations from [radio-browser.info](https://www.radio-browser.info) |
+
+Songs from all of them can go in the same queue. For your own files, Audius and radio there's also an equalizer, crossfade and playing without gaps.
+
+## Setting up Spotify
+
+Nightjar only uses Spotify's own, official ways in: its Web API for your library, and Soloist, the player Spotify makes for other apps. So it asks you for a few things once. Settings → Spotify shows each step.
+
+1. **Your library.** On [Spotify's dashboard](https://developer.spotify.com/dashboard), create an app. Paste `http://127.0.0.1:43821/callback` as its Redirect URI, tick "Web API", and save. Copy the Client ID into Nightjar and sign in.
+2. **The player.** Press Download. It comes straight from Spotify.
+3. **The player's key.** Create a "Soloist API Key" on the same dashboard and paste it in. Nightjar hands it to Soloist and doesn't keep it.
+4. **Pairing.** Open the Spotify app, tap the device icon and pick "Nightjar".
+
+Spotify doesn't allow other apps to play for free accounts.
+
+## Keys
+
+| | |
+| --- | --- |
+| Space | Play or pause |
+| ← → | Back or forward in the song |
+| Ctrl+← Ctrl+→ | Previous or next song |
+| M | Mute |
+| L | Lyrics |
+| F, F11 | Full screen |
+| Ctrl+K | Search |
+
+The media keys on your keyboard work too.
+
+## Your data
+
+There are no accounts, ads or tracking. Settings and your listening history stay on your computer, and your Spotify sign-in is stored encrypted with Windows' own protection. To find lyrics, the song's title, artist, album and length go to [lrclib.net](https://lrclib.net).
 
 ## Build it
 
@@ -22,4 +64,6 @@ cargo run --release -- --demo
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The work of others that it's built with is listed in [THIRD-PARTY.txt](THIRD-PARTY.txt).
+
+Nightjar isn't made by, or connected to, Spotify or Audius.

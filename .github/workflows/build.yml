@@ -51,6 +51,7 @@ jobs:
           $v = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
           $exe = "nightjar-$v-windows-x64.exe"
           Copy-Item target\release\nightjar.exe "dist\$exe"
+          Copy-Item THIRD-PARTY.txt dist
           $hash = (Get-FileHash "dist\$exe").Hash.ToLower()
           "$hash  $exe" | Set-Content dist\SHA256SUMS.txt
           "{0:N1} MB" -f ((Get-Item "dist\$exe").Length/1MB)
